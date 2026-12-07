@@ -1,0 +1,21 @@
+# xe-control: notes for Claude
+
+phpxe-desktop's control panel, a phpxe-desktop app that comes with it (installed by phpxe-desktop's install.sh like
+xe-market; xe-market updates it and refuses to uninstall it). README.md has the map. PHP 8.2+, phpxe templates (pages/,
+components/ → build/ by `composer build`), plain JS in public/js/control.js. No framework, no settings of its own.
+
+- **Everything goes through the phpxe-desktop command** (`Tool`): never write phpxe-desktop's files (settings.json,
+  runtimes.json, the binary) from PHP. Values are checked here (`CHOICES`, `BACKENDS`, `EnvNameOk`/`ENV_PREFIXES`,
+  runtime names, versions) AND by the command. Keep `CHOICES`/`ENV_PREFIXES` in step with launcher/src/settings.rs;
+  a new option = settings.rs first, then `Tool`, control.js `OPTIONS`, the README table.
+- `Tool::Info` = `info --json` (its keys are phpxe-desktop's contract; stdout carries stderr, so the JSON is cut out);
+  an older phpxe-desktop = `old` + version only. The command is found in ~/.local/bin, /usr/local/bin, PATH (env
+  `XECONTROL_TOOL`, `Tool::$path` in tests). Updating one installed for everyone is refused with the sudo command.
+- **Programs** = `Proc` (argv, never a shell; `Env()` drops PHPXE_* except PHPXE_SETTINGS, and our bundled PHP's
+  settings). HTTP = `Http` (https only; tests set `Http::$transport`). GitHub release text is shown with textContent.
+- The page builds DOM with `h()` (textContent), never innerHTML; CSP self only. POSTs need `X-Xe-Control: 1` + a local
+  Host. Check new screens in dark and light.
+- Tests (must stay green): `composer test` (with `PHPXE_DESKTOP=<phpxe-desktop ≥0.5.2>` it also runs the real command
+  and the routes on php -S). Browser checks with Playwright against
+  `XECONTROL_TOOL=… XECONTROL_CACHE=… PHPXE_SETTINGS=… php -S 127.0.0.1:8190 -t public public/index.php`.
+- Releases as xe-market's: tag `v<version>` = phpxe-desktop.json's version; signed with PHPXE_SIGNING_KEY, packed.

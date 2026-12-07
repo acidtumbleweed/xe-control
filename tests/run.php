@@ -1,0 +1,236 @@
+<?php
+
+/*
+ * xe-control's tests: php tests/run.php. No network: Http::$transport answers from memory. HOME points at a temporary
+ * folder. A stub phpxe-desktop (a small shell script) checks what's asked of the command; with a real phpxe-desktop
+ * (env PHPXE_DESKTOP, else on PATH) it also changes settings through it, in a settings file of its own
+ * (PHPXE_SETTINGS), and runs the page's routes on php -S.
+ */
+
+use XeControl\Http;
+use XeControl\Releases;
+use XeControl\Tool;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$tmp = sys_get_temp_dir() . '/xe-control-tests-' . getmypid();
+@mkdir("$tmp/home", 0777, true);
+putenv("HOME=$tmp/home");
+putenv("XDG_CONFIG_HOME=$tmp/home/.config");
+putenv("PHPXE_SETTINGS=$tmp/settings.json");
+
+$passed = 0;
+$failed = 0;
+function test(string $name, callable $fn): void
+{
+    global $passed, $failed;
+    try
+    {
+        $fn();
+        echo "✓ $name\n";
+        $passed++;
+    }
+    catch (\Throwable $e)
+    {
+        echo "✗ $name\n    {$e->getMessage()} (" . basename($e->getFile()) . ":{$e->getLine()})\n";
+        $failed++;
+    }
+}
+function ok(bool $cond, string $what = 'expected true'): void
+{
+    if (!$cond)
+        throw new \RuntimeException($what);
+}
+function same(mixed $want, mixed $got, string $what = ''): void
+{
+    if ($want !== $got)
+        throw new \RuntimeException(($what ? "$what: " : '') . 'expected ' . var_export($want, true) . ', got ' . var_export($got, true));
+}
+function throws(callable $fn, string $contains): void
+{
+    try
+    {
+        $fn();
+    }
+    catch (\Throwable $e)
+    {
+        if (!str_contains($e->getMessage(), $contains))
+            throw new \RuntimeException("threw \"{$e->getMessage()}\", wanted \"$contains\"");
+        return;
+    }
+    throw new \RuntimeException("didn't throw (wanted \"$contains\")");
+}
+
+/** A stand-in phpxe-desktop: writes its arguments to $log, answers like an old version without `info`. */
+function stub(string $dir, string $log, int $code = 0, string $say = ''): string
+{
+    @mkdir($dir, 0777, true);
+    $file = "$dir/phpxe-desktop";
+    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\n"
+        . "case \"\$1\" in version) echo 'phpxe-desktop 0.4.9 (x86_64-linux-gnu)'; exit 0;; info) echo 'Error: unknown command'; exit 2;;\n"
+        . "doctor) printf 'phpxe-desktop 0.4.9\\nok WebKitGTK 4.1\\n!! a display\\n   runtime config x\\n'; exit 0;; esac\n"
+        . ($say !== '' ? 'echo ' . escapeshellarg($say) . "\n" : '') . "exit $code\n");
+    chmod($file, 0755);
+    return $file;
+}
+
+test('Releases: GitHub\'s answer is read (tag, date, notes, only its own page); versions compare', function () use ($tmp) {
+    $r = Releases::Read(['tag_name' => 'v0.5.2', 'published_at' => '2026-12-07T10:00:00Z', 'body' => " Fixes \n", 'html_url' => 'https://evil.example/x']);
+    same('0.5.2', $r['version']);
+    same('2026-12-07', $r['date']);
+    same('Fixes', $r['notes']);
+    same('https://github.com/acidtumbleweed/phpxe-desktop/releases', $r['url']);
+    same(1, Releases::Compare('0.5.2', '0.5.1'));
+    same(0, Releases::Compare('v0.5.2', '0.5.2'));
+    same(-1, Releases::Compare('0.5.2-rc1', '0.5.2'));
+
+    $asked = 0;
+    Http::$transport = function () use (&$asked) { $asked++; return json_encode(['tag_name' => 'v0.6.0']); };
+    $rel = new Releases("$tmp/cache1");
+    @mkdir("$tmp/cache1");
+    same('0.6.0', $rel->Latest()['version']);
+    same('0.6.0', $rel->Latest()['version']);
+    same(1, $asked, 'asked once, then remembered');
+    $rel->Latest(true);
+    same(2, $asked, 'fresh asks again');
+    Http::$transport = fn() => null;
+    $kept = $rel->Latest(true);
+    same('0.6.0', $kept['version'], 'no answer keeps what was known');
+    ok(!empty($kept['stale']));
+    Http::$transport = fn() => null;
+    $none = (new Releases("$tmp/nowhere"))->Latest();
+    ok(isset($none['error']));
+});
+
+test('Variable names: only the prefixes app windows may set', function () {
+    ok(Tool::EnvNameOk('WEBKIT_DISABLE_DMABUF_RENDERER'));
+    ok(Tool::EnvNameOk('__NV_PRIME_RENDER_OFFLOAD'));
+    ok(!Tool::EnvNameOk('WEBKIT_'), 'a prefix alone');
+    ok(!Tool::EnvNameOk('LD_PRELOAD'));
+    ok(!Tool::EnvNameOk('PATH'));
+    ok(!Tool::EnvNameOk('webkit_x'));
+    ok(!Tool::EnvNameOk('GST_X;rm'));
+});
+
+test('The command: arguments as asked, wrong values refused before it runs, an old version noticed', function () use ($tmp) {
+    $log = "$tmp/stub.log";
+    Tool::$path = stub("$tmp/stub", $log);
+    $info = Tool::Info();
+    ok($info['old'], 'no info = old');
+    same('0.4.9', $info['version']);
+    Tool::Set('dmabuf', 'off');
+    Tool::Set('backend', 'x11');
+    Tool::Env('GST_DEBUG', '2');
+    Tool::Env('GST_DEBUG', null);
+    Tool::Reset();
+    Tool::MakeDefault('php8.3');
+    $lines = file($log, FILE_IGNORE_NEW_LINES);
+    same(['info --json', 'version', 'settings set dmabuf off', 'settings set backend x11', 'settings env GST_DEBUG 2', 'settings env GST_DEBUG', 'settings reset', 'runtime default php8.3'], $lines);
+    throws(fn() => Tool::Set('dmabuf', 'maybe'), 'auto, on or off');
+    throws(fn() => Tool::Set('backend', 'mir'), 'auto, x11 or wayland');
+    throws(fn() => Tool::Set('LD_PRELOAD', 'x'), 'no setting');
+    throws(fn() => Tool::Env('LD_PRELOAD', 'x'), 'Only variables');
+    throws(fn() => Tool::MakeDefault('../x'), 'runtime');
+    throws(fn() => Tool::Update('latest; rm'), 'version');
+    same(8, count(file($log)), 'nothing refused reached the command');
+
+    $doc = Tool::Doctor();
+    same(['note', 'ok', 'bad', 'note'], array_column($doc, 'state'));
+    same('WebKitGTK 4.1', $doc[1]['text']);
+
+    Tool::$path = stub("$tmp/stub2", "$tmp/stub2.log", 3, 'Error: no such runtime');
+    throws(fn() => Tool::MakeDefault('nope'), 'no such runtime');
+    Tool::$path = "$tmp/none/phpxe-desktop";
+    Tool::$path = null;
+    putenv('PATH=/nonexistent');
+    same(['installed' => false], Tool::Info());
+    throws(fn() => Tool::Reset(), 'isn\'t installed');
+});
+
+test('Updating: one installed for everyone (a folder you can\'t write) says to use sudo', function () use ($tmp) {
+    if (posix_geteuid() === 0)
+    {
+        echo "  (skipped as root: every folder is writable)\n";
+        return;
+    }
+    Tool::$path = '/usr/bin/env';
+    throws(fn() => Tool::Update(), 'sudo');
+});
+
+$real = getenv('PHPXE_DESKTOP') ?: null;
+if ($real === null)
+    foreach (explode(':', '/usr/local/bin:/usr/bin:' . getenv('HOME') . '/.local/bin') as $d)
+        if (is_executable("$d/phpxe-desktop"))
+            $real = "$d/phpxe-desktop";
+putenv('PATH=/usr/local/bin:/usr/bin:/bin');
+
+if ($real !== null && str_contains((string)shell_exec(escapeshellarg($real) . ' help 2>&1'), 'settings'))
+{
+    test('With phpxe-desktop: settings go through it into its file, and info shows what apps would get', function () use ($real, $tmp) {
+        Tool::$path = $real;
+        Tool::Set('dmabuf', 'off');
+        Tool::Env('GST_DEBUG', '2');
+        $saved = json_decode(file_get_contents("$tmp/settings.json"), true);
+        same('off', $saved['dmabuf']);
+        same('2', $saved['env']['GST_DEBUG']);
+        $info = Tool::Info();
+        ok(!$info['old']);
+        $names = array_column($info['settings']['sets'], 'name');
+        ok(in_array('WEBKIT_DISABLE_DMABUF_RENDERER', $names, true), 'the dmabuf option shows');
+        ok(in_array('GST_DEBUG', $names, true));
+        Tool::Reset();
+        ok(!is_file("$tmp/settings.json") || (json_decode(file_get_contents("$tmp/settings.json"), true)['env'] ?? []) === []);
+    });
+
+    test('The page: state, POSTs need the header and a local host', function () use ($real, $tmp) {
+        $port = 8190 + random_int(10, 400);
+        $env = ['XECONTROL_TOOL' => $real, 'XECONTROL_CACHE' => "$tmp/cache2", 'PHPXE_SETTINGS' => "$tmp/settings.json", 'HOME' => "$tmp/home", 'PATH' => getenv('PATH')];
+        $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', dirname(__DIR__) . '/public'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+        try
+        {
+            $ask = function (string $method, string $path, ?string $body = null, array $headers = []) use ($port) {
+                for ($i = 0; $i < 50; $i++)
+                {
+                    $ctx = stream_context_create(['http' => ['method' => $method, 'ignore_errors' => true, 'content' => $body ?? '', 'header' => implode("\r\n", $headers)]]);
+                    $out = @file_get_contents("http://127.0.0.1:$port$path", false, $ctx);
+                    if ($out !== false)
+                        return [(int)explode(' ', $http_response_header[0])[1], json_decode($out, true) ?? $out];
+                    usleep(100_000);
+                }
+                throw new \RuntimeException('the server didn\'t start');
+            };
+            [$code, $page] = $ask('GET', '/');
+            same(200, $code);
+            ok(str_contains($page, 'control.js'));
+            [, $state] = $ask('GET', '/api/state');
+            same(true, $state['tool']['installed']);
+            same('0.1.0', $state['control']);
+            [$code] = $ask('POST', '/api/settings/reset');
+            same(403, $code, 'no header');
+            [$code] = $ask('POST', '/api/settings/reset', '{}', ['X-Xe-Control: 1', 'Host: evil.example']);
+            same(403, $code, 'another host');
+            [$code, $r] = $ask('POST', '/api/settings/set', '{"key":"compositing","value":"off"}', ['X-Xe-Control: 1', 'Content-Type: application/json']);
+            same(200, $code);
+            same('off', json_decode(file_get_contents("$tmp/settings.json"), true)['compositing']);
+            [$code, $r] = $ask('POST', '/api/settings/set', '{"key":"compositing","value":"bad"}', ['X-Xe-Control: 1']);
+            same(422, $code);
+            ok(str_contains($r['error'], 'auto, on or off'));
+        }
+        finally
+        {
+            proc_terminate($proc);
+            proc_close($proc);
+        }
+    });
+}
+else
+    echo "(no phpxe-desktop with settings found: set PHPXE_DESKTOP to also test with a real one)\n";
+
+// Tidy up (only this run's own folder).
+$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($it as $f)
+    $f->isDir() && !$f->isLink() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+rmdir($tmp);
+
+echo "\n$passed passed, $failed failed\n";
+exit($failed ? 1 : 0);

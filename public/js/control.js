@@ -1,0 +1,280 @@
+// xe-control's page: Overview (phpxe-desktop and its updates), App windows (settings.json), PHP (runtimes, php -i),
+// Check-up (doctor). Everything shown is built with textContent; release notes are GitHub's text.
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Xe-Control': '1' }, body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({ error: `The app answered ${res.status}.` }));
+  if (!res.ok || data.error) throw new Error(data.error || `The app answered ${res.status}.`);
+  return data;
+}
+
+let toastTimer;
+function toast(text, bad = false) {
+  const t = $('[data-toast]');
+  t.textContent = text;
+  t.classList.toggle('bad', bad);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), bad ? 9000 : 4000);
+}
+
+/** Runs a change with its button busy, then reads everything again. */
+async function act(btn, fn, done) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fn();
+    if (done) toast(typeof done === 'function' ? done(r) : done);
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+const state = { data: null, tab: 'overview', checkup: null };
+
+function size(bytes) {
+  return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round((bytes || 0) / 1e3)} KB`;
+}
+
+// region overview
+
+function overview() {
+  const box = $('[data-overview]');
+  const d = state.data;
+  const t = d.tool;
+  if (!t.installed) {
+    box.replaceChildren(h('div', { class: 'card' },
+      h('h2', {}, 'phpxe-desktop isn\'t installed'),
+      h('p', { class: 'muted' }, 'xe-control looks for the phpxe-desktop command in ~/.local/bin, /usr/local/bin and on the PATH. Its installer puts it there:'),
+      h('pre', { class: 'cmd' }, 'curl -fsSL https://raw.githubusercontent.com/acidtumbleweed/phpxe-desktop/main/install.sh | bash')));
+    return;
+  }
+  const latest = d.latest;
+  const cards = [];
+  const updateBtn = h('button', { class: 'primary', type: 'button' }, `Update to ${latest.version || 'the newest'}`);
+  updateBtn.onclick = () => act(updateBtn, () => { updateBtn.textContent = 'Downloading…'; return api('/api/update', {}); }, (r) => r.out.split('\n').pop() || 'Updated.');
+  const status = t.old
+    ? h('p', { class: 'warn' }, `This phpxe-desktop (${t.version}) is older than xe-control: update it to change settings here.`)
+    : d.update ? h('p', { class: 'accent-text' }, `${latest.version} is out (${latest.date}).`)
+      : latest.error ? h('p', { class: 'muted' }, latest.error)
+        : h('p', { class: 'good-text' }, 'Up to date.');
+  const notes = latest.notes && d.update ? h('details', { class: 'notes' }, h('summary', {}, `What's new in ${latest.version}`), h('pre', {}, latest.notes)) : null;
+  cards.push(h('div', { class: 'card wide' },
+    h('div', { class: 'card-head' }, h('div', {},
+      h('h2', {}, 'phpxe-desktop ', h('span', { class: 'version' }, t.version)),
+      h('p', { class: 'muted small' }, t.command, t.target ? ` · ${t.target}` : '')),
+      d.update || t.old ? updateBtn : null),
+    status, notes,
+    h('p', { class: 'muted small' }, 'Updating replaces the phpxe-desktop command (checked against its .sha256). Apps carry the launcher they were built with: they change when they\'re updated in xe-market.')));
+
+  const s = t.settings;
+  if (s) {
+    const changed = s.sets.length;
+    const go = h('button', { type: 'button' }, 'App windows →');
+    go.onclick = () => tab('windows');
+    cards.push(h('div', { class: 'card' },
+      h('h2', {}, 'App windows'),
+      h('p', {}, s.system.nvidia ? 'NVIDIA\'s graphics driver is loaded.' : 'No NVIDIA driver loaded.'),
+      h('p', { class: 'muted' }, changed ? `Apps set ${changed} variable${changed === 1 ? '' : 's'} for their windows.` : 'Apps set nothing extra for their windows.'),
+      go));
+    const rts = t.runtimes;
+    const ok = rts.system.filter((r) => r.ok);
+    const php = h('button', { type: 'button' }, 'PHP →');
+    php.onclick = () => tab('php');
+    cards.push(h('div', { class: 'card' },
+      h('h2', {}, 'PHP'),
+      h('p', {}, ok.length ? ok.map((r) => `${r.name} ${r.version}`).join(', ') : 'No PHP found on this computer.'),
+      h('p', { class: 'muted' }, `${rts.stored.length} kept to bundle into apps.`),
+      php));
+  }
+  const market = h('button', { type: 'button', disabled: !d.market }, 'Open xe-market');
+  market.onclick = () => act(market, () => api('/api/open-market', {}));
+  cards.push(h('div', { class: 'card' },
+    h('h2', {}, 'xe-control ', h('span', { class: 'version' }, d.control)),
+    h('p', { class: 'muted' }, 'xe-control and xe-market come with phpxe-desktop: they\'re updated in xe-market, and stay installed.'),
+    market));
+  box.replaceChildren(...cards);
+}
+
+// endregion
+
+// region app windows
+
+const OPTIONS = [
+  { key: 'dmabuf', title: 'DMA-BUF renderer', about: 'How WebKit hands the picture to the screen. With NVIDIA\'s own driver it can leave a window black or frozen during video while the app keeps running.', auto: (sys) => sys.nvidia ? 'Auto: off here (NVIDIA\'s driver is loaded).' : 'Auto: on here.' },
+  { key: 'compositing', title: 'Accelerated compositing', about: 'Drawing pages with the graphics card. Off helps with blank or flickering windows on some drivers and in virtual machines.', auto: () => 'Auto: on.' },
+  { key: 'hardwareVideo', title: 'Hardware video decoding', about: 'Video decoded by the graphics card (VA-API, NVDEC). Off = decoded by the processor: slower, but a decoder that hangs can\'t freeze a window.', auto: () => 'Auto: on when the computer has a decoder for it.' },
+];
+
+function choice(key, value) {
+  const group = h('div', { class: 'seg', role: 'radiogroup' });
+  for (const v of ['auto', 'on', 'off']) {
+    const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === value), class: v === value ? 'on' : '' }, v[0].toUpperCase() + v.slice(1));
+    b.onclick = () => v !== value && act(b, () => api('/api/settings/set', { key, value: v }), 'Saved. Apps opened from now on use it.');
+    group.append(b);
+  }
+  return group;
+}
+
+function windows() {
+  const t = state.data.tool;
+  const s = t.settings;
+  const box = $('[data-settings]');
+  if (!s) {
+    box.replaceChildren(h('p', { class: 'warn' }, t.installed ? 'Update phpxe-desktop (Overview) to change these here.' : 'phpxe-desktop isn\'t installed.'));
+    $('[data-envs]').replaceChildren();
+    $('[data-sets]').replaceChildren();
+    return;
+  }
+  const rows = OPTIONS.map((o) => h('div', { class: 'setting' },
+    h('div', {}, h('h3', {}, o.title), h('p', { class: 'muted' }, o.about), h('p', { class: 'small' }, o.auto(s.system))),
+    choice(o.key, s.settings[o.key])));
+  const backend = h('select', { 'aria-label': 'Display backend' },
+    ...[['auto', 'The desktop\'s'], ['x11', 'X11'], ['wayland', 'Wayland']].map(([v, l]) => h('option', { value: v, selected: (s.settings.backend || 'auto') === v }, l)));
+  backend.onchange = () => act(backend, () => api('/api/settings/set', { key: 'backend', value: backend.value }), 'Saved.');
+  rows.push(h('div', { class: 'setting' },
+    h('div', {}, h('h3', {}, 'Display backend'), h('p', { class: 'muted' }, 'Which display system GTK uses. The desktop\'s own is right almost always; X11 can help an app that misbehaves under Wayland.')),
+    backend));
+  box.replaceChildren(...rows);
+
+  $('[data-prefixes]').textContent = s.envPrefixes.join(' ');
+  const envs = Object.entries(s.settings.env || {});
+  $('[data-envs]').replaceChildren(...(envs.length ? envs.map(([k, v]) => {
+    const rm = h('button', { type: 'button', class: 'danger', 'aria-label': `Remove ${k}` }, 'Remove');
+    rm.onclick = () => act(rm, () => api('/api/settings/env', { name: k, value: null }), `${k} removed.`);
+    return h('li', {}, h('code', {}, `${k}=${v}`), rm);
+  }) : [h('li', { class: 'muted' }, 'None.')]));
+
+  $('[data-sets]').replaceChildren(...(s.sets.length ? s.sets.map((v) => h('li', {},
+    h('code', {}, `${v.name}=${v.value}`), ' ', h('span', { class: 'muted' }, v.why),
+    v.environment != null ? h('span', { class: 'warn small' }, ` (your session already sets ${v.name}=${v.environment}: that wins)`) : null))
+    : [h('li', { class: 'muted' }, 'Nothing: apps open with WebKit\'s and GStreamer\'s own defaults.')]));
+  $('[data-settings-file]').textContent = s.exists ? s.path : `${s.path} (not written yet: the defaults)`;
+}
+
+// endregion
+
+// region php
+
+async function showText(title, fetcher) {
+  $('[data-sheet-title]').textContent = title;
+  $('[data-sheet-text]').textContent = 'Reading…';
+  $('[data-sheet-find]').value = '';
+  $('[data-sheet]').hidden = false;
+  try {
+    const text = await fetcher();
+    $('[data-sheet-text]').textContent = text;
+    $('[data-sheet-text]').dataset.full = text;
+    $('[data-sheet-find]').focus();
+  } catch (e) {
+    $('[data-sheet-text]').textContent = e.message;
+  }
+}
+
+function php() {
+  const t = state.data.tool;
+  const rts = t.runtimes;
+  if (!rts) {
+    $('[data-system]').replaceChildren(h('p', { class: 'warn' }, t.installed ? 'Update phpxe-desktop (Overview) to see its PHPs here.' : 'phpxe-desktop isn\'t installed.'));
+    $('[data-stored]').replaceChildren();
+    return;
+  }
+  const info = (name) => {
+    const b = h('button', { type: 'button' }, 'PHP info');
+    b.onclick = () => showText(`PHP info: ${name}`, async () => (await api(`/api/phpinfo?name=${encodeURIComponent(name)}`)).text);
+    return b;
+  };
+  $('[data-system]').replaceChildren(...(rts.system.length ? rts.system.map((r) => {
+    const def = r.default ? h('span', { class: 'tag good' }, 'Default') : null;
+    const make = !r.default && r.ok ? h('button', { type: 'button' }, 'Make default') : null;
+    if (make) make.onclick = () => act(make, () => api('/api/runtime/default', { name: r.name }), `${r.name} is the default.`);
+    return h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('h3', {}, r.name, ' ', r.ok ? h('span', { class: 'version' }, `PHP ${r.version}`) : null, ' ', def),
+        r.ok ? h('p', { class: 'muted small' }, r.binary, ` · ${r.extensions.length} extensions`) : h('p', { class: 'bad-text small' }, r.error)),
+      make, r.ok ? info(r.name) : null);
+  }) : [h('p', { class: 'muted' }, 'None found. "Look for PHPs" checks the usual places; apps that bring their own PHP don\'t need one.')]));
+  $('[data-stored]').replaceChildren(...(rts.stored.length ? rts.stored.map((r) => h('div', { class: 'row' },
+    h('div', { class: 'grow' }, h('h3', {}, r.name, ' ', h('span', { class: 'version' }, `PHP ${r.version}`), ' ', h('span', { class: 'tag' }, r.kind || 'runtime')),
+      h('p', { class: 'muted small' }, `${size(r.bytes)} · ${r.extensions.length} extensions · ${r.target}`)),
+    info(r.name))) : [h('p', { class: 'muted' }, 'None. Developers make them with phpxe-desktop runtime fetch or runtime pack.')]));
+}
+
+// endregion
+
+// region check-up
+
+async function checkup() {
+  const list = $('[data-checkup]');
+  list.replaceChildren(h('li', { class: 'muted' }, 'Checking…'));
+  try {
+    const r = await api('/api/doctor');
+    state.checkup = r.lines;
+    list.replaceChildren(...r.lines.map((l) => h('li', { class: l.state }, h('span', { class: 'mark', 'aria-hidden': 'true' }, l.state === 'ok' ? '✓' : l.state === 'bad' ? '!' : '·'), l.text)));
+  } catch (e) {
+    list.replaceChildren(h('li', { class: 'bad' }, e.message));
+  }
+}
+
+// endregion
+
+function draw() {
+  overview();
+  windows();
+  php();
+}
+
+async function load(fresh = false) {
+  try {
+    state.data = await api('/api/state' + (fresh ? '?fresh=1' : ''));
+    draw();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function tab(name) {
+  state.tab = name;
+  for (const b of $$('[data-tab]')) b.classList.toggle('active', b.dataset.tab === name);
+  for (const p of $$('[data-panel]')) p.hidden = p.dataset.panel !== name;
+  if (name === 'checkup' && !state.checkup) checkup();
+}
+
+for (const b of $$('[data-tab]')) b.onclick = () => tab(b.dataset.tab);
+$('[data-refresh]').onclick = () => act($('[data-refresh]'), () => load(true));
+$('[data-run-checkup]').onclick = checkup;
+$('[data-reset]').onclick = (e) => act(e.target, () => api('/api/settings/reset', {}), 'Back to the defaults.');
+$('[data-detect]').onclick = (e) => act(e.target, () => api('/api/runtime/detect', {}), (r) => r.out.split('\n').pop() || 'Done.');
+$('[data-add-env]').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  act(f.querySelector('button'), () => api('/api/settings/env', { name: f.name.value.trim(), value: f.value.value }), `${f.name.value.trim()} added.`).then(() => f.reset());
+};
+$('[data-sheet-close]').onclick = () => ($('[data-sheet]').hidden = true);
+$('[data-sheet]').addEventListener('click', (e) => { if (e.target === $('[data-sheet]')) $('[data-sheet]').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('[data-sheet]').hidden = true; });
+$('[data-sheet-find]').oninput = (e) => {
+  const pre = $('[data-sheet-text]');
+  const q = e.target.value.trim().toLowerCase();
+  const full = pre.dataset.full || '';
+  pre.textContent = q ? full.split('\n').filter((l) => l.toLowerCase().includes(q)).join('\n') || 'Nothing matches.' : full;
+};
+
+load();

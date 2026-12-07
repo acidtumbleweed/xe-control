@@ -1,0 +1,178 @@
+<?php
+
+namespace XeControl;
+
+/**
+ * The phpxe-desktop command on this computer, and everything xe-control asks of it. xe-control never edits
+ * phpxe-desktop's files itself: settings, runtimes and updates all go through the command (`settings set`, `runtime
+ * default`, `update`, …), which checks what it's given again.
+ */
+final class Tool
+{
+    /** Settings that take auto | on | off, and the one that takes a backend. Keep in step with settings.rs. */
+    public const CHOICES = ['dmabuf', 'compositing', 'hardwareVideo'];
+    public const BACKENDS = ['auto', 'x11', 'wayland'];
+    /** The variables settings.json may set (settings.rs ENV_PREFIXES; the command refuses others too). */
+    public const ENV_PREFIXES = ['WEBKIT_', 'GST_', 'GDK_', 'GTK_', 'GSK_', 'LIBGL_', 'MESA_', '__GL_', '__NV_', '__EGL_', 'LIBVA_', 'VDPAU_'];
+
+    /** Tests (and XECONTROL_TOOL) name the program. */
+    public static ?string $path = null;
+
+    /** The phpxe-desktop command: yours (~/.local/bin), then everyone's (/usr/local/bin), then the PATH; or null. */
+    public static function Find(): ?string
+    {
+        if (self::$path !== null)
+            return self::$path;
+        if (($env = getenv('XECONTROL_TOOL')) && is_executable($env))
+            return $env;
+        $home = rtrim((string)getenv('HOME'), '/');
+        $dirs = array_merge($home !== '' ? ["$home/.local/bin"] : [], ['/usr/local/bin'], explode(':', (string)getenv('PATH')));
+        foreach ($dirs as $dir)
+            if ($dir !== '' && is_file("$dir/phpxe-desktop") && is_executable("$dir/phpxe-desktop"))
+                return "$dir/phpxe-desktop";
+        return null;
+    }
+
+    private static function Need(): string
+    {
+        return self::Find() ?? throw new \RuntimeException('phpxe-desktop isn\'t installed here (its installer: github.com/acidtumbleweed/phpxe-desktop).');
+    }
+
+    /** Runs phpxe-desktop with $args; throws with what it printed when it fails. */
+    private static function Run(array $args, int $timeout = 60): string
+    {
+        $r = Proc::Run([self::Need(), ...$args], $timeout);
+        if ($r['code'] !== 0)
+            throw new \RuntimeException(self::Clean($r['out']) ?: 'phpxe-desktop ended with ' . $r['code'] . '.');
+        return $r['out'];
+    }
+
+    /** "Error: …" lines as people read them. */
+    private static function Clean(string $out): string
+    {
+        return trim(preg_replace('~^Error:\s*~m', '', $out));
+    }
+
+    /**
+     * Everything in one answer (`info --json`): version, settings, runtimes. An older phpxe-desktop without `info`
+     * answers with just its version and `old` = true (the page offers the update).
+     */
+    public static function Info(): array
+    {
+        $file = self::Find();
+        if ($file === null)
+            return ['installed' => false];
+        $r = Proc::Run([$file, 'info', '--json'], 60);
+        // Its output includes stderr: the JSON is from the first line that opens it to the last that closes it.
+        $json = preg_match('~^\{.*^\}~ms', $r['out'], $m) ? $m[0] : $r['out'];
+        $data = $r['code'] === 0 ? json_decode($json, true) : null;
+        if (is_array($data) && isset($data['version']))
+            return ['installed' => true, 'old' => false, 'command' => $file] + $data;
+        $v = Proc::Run([$file, 'version'], 20);
+        $version = preg_match('~(\d+\.\d+\.\d+\S*)~', $v['out'], $m) ? $m[1] : '';
+        return ['installed' => true, 'old' => true, 'command' => $file, 'version' => $version];
+    }
+
+    public static function Set(string $key, string $value): string
+    {
+        if (in_array($key, self::CHOICES, true))
+        {
+            if (!in_array($value, ['auto', 'on', 'off'], true))
+                throw new \InvalidArgumentException("$key is auto, on or off.");
+        }
+        elseif ($key === 'backend')
+        {
+            if (!in_array($value, self::BACKENDS, true))
+                throw new \InvalidArgumentException('The backend is auto, x11 or wayland.');
+        }
+        else
+            throw new \InvalidArgumentException("There's no setting \"$key\".");
+        return self::Run(['settings', 'set', $key, $value]);
+    }
+
+    public static function EnvNameOk(string $name): bool
+    {
+        if (!preg_match('~^[A-Z0-9_]+$~', $name))
+            return false;
+        foreach (self::ENV_PREFIXES as $p)
+            if (str_starts_with($name, $p) && strlen($name) > strlen($p))
+                return true;
+        return false;
+    }
+
+    /** One of your own variables for app windows; $value null = take it away. */
+    public static function Env(string $name, ?string $value): string
+    {
+        if (!self::EnvNameOk($name))
+            throw new \InvalidArgumentException('Only variables starting ' . implode(' ', self::ENV_PREFIXES) . ' (capitals, digits and _).');
+        if ($value !== null && (strlen($value) > 1000 || str_contains($value, "\0")))
+            throw new \InvalidArgumentException('That value is too long.');
+        return self::Run($value === null ? ['settings', 'env', $name] : ['settings', 'env', $name, $value]);
+    }
+
+    public static function Reset(): string
+    {
+        return self::Run(['settings', 'reset']);
+    }
+
+    private static function RuntimeName(string $name): string
+    {
+        if (!preg_match('~^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$~', $name))
+            throw new \InvalidArgumentException('That isn\'t a runtime\'s name.');
+        return $name;
+    }
+
+    /** `php -i` of a runtime, run as apps run it. */
+    public static function PhpInfo(string $name): string
+    {
+        return self::Run(['runtime', 'info', self::RuntimeName($name)], 60);
+    }
+
+    public static function MakeDefault(string $name): string
+    {
+        return self::Run(['runtime', 'default', self::RuntimeName($name)]);
+    }
+
+    /** Looks for the PHPs installed here and adds them to the list. */
+    public static function Detect(): string
+    {
+        return self::Run(['runtime', 'detect'], 120);
+    }
+
+    /** The check-up (`doctor`): its lines, each ok or not. */
+    public static function Doctor(): array
+    {
+        $r = Proc::Run([self::Need(), 'doctor', sys_get_temp_dir()], 60);
+        $lines = [];
+        foreach (preg_split('~\R~', trim($r['out'])) as $line)
+        {
+            if ($line === '')
+                continue;
+            $state = str_starts_with($line, 'ok ') ? 'ok' : (str_starts_with($line, '!! ') ? 'bad' : 'note');
+            $lines[] = ['state' => $state, 'text' => trim($state === 'note' ? $line : substr($line, 3))];
+        }
+        return $lines;
+    }
+
+    /**
+     * Replaces the phpxe-desktop command with its newest release (`update`: downloaded from GitHub and checked against
+     * its .sha256). One installed for everyone needs sudo: then it says so instead.
+     */
+    public static function Update(?string $version = null): array
+    {
+        $file = self::Need();
+        if (!str_starts_with($file, rtrim((string)getenv('HOME'), '/') . '/') && !is_writable(dirname($file)))
+            throw new \RuntimeException("phpxe-desktop is installed for everyone ($file): update it in a terminal with sudo phpxe-desktop update.");
+        $args = ['update'];
+        if ($version !== null)
+        {
+            if (!preg_match('~^v?\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$~', $version))
+                throw new \InvalidArgumentException('That isn\'t a version.');
+            array_push($args, '--version', $version);
+        }
+        $r = Proc::Run([$file, ...$args], 600);
+        if ($r['code'] !== 0)
+            throw new \RuntimeException(self::Clean($r['out']) ?: 'The update didn\'t work.');
+        return ['out' => trim($r['out'])];
+    }
+}

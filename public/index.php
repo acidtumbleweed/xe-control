@@ -1,0 +1,153 @@
+<?php
+
+/*
+ * xe-control's front controller: every request that isn't a file in public/ comes here.
+ *
+ *   GET  /                        the page (Overview, App windows, PHP, Check-up; drawn by js/control.js)
+ *   GET  /api/state[?fresh=1]     phpxe-desktop here (`info --json`) + its newest release + this app's version
+ *   GET  /api/doctor              the check-up's lines
+ *   GET  /api/phpinfo?name=       php -i of a runtime
+ *   POST /api/settings/set {key, value} | /api/settings/env {name, value|null} | /api/settings/reset
+ *   POST /api/runtime/default {name} | /api/runtime/detect
+ *   POST /api/update              phpxe-desktop's newest release replaces the command
+ *   POST /api/open-market         opens xe-market (where xe-market and xe-control themselves are updated)
+ *
+ * POSTs need header X-Xe-Control: 1 and a local Host (another site can't send that without asking first).
+ * It runs the same in phpxe-desktop and in a browser (php -S 127.0.0.1:8190 -t public).
+ */
+
+use Acidtumbleweed\Phpxe\Assembly\AssemblyLoader;
+use Acidtumbleweed\Phpxe\Assembly\Pipeline\Import\PhpImporter;
+use Phpxe\Desktop\Desktop;
+use XeControl\Proc;
+use XeControl\Releases;
+use XeControl\Tool;
+
+// php -S with this file as its router: files in public/ as they are.
+if (PHP_SAPI === 'cli-server' && ($file = realpath(__DIR__ . parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH))) !== false
+    && is_file($file) && str_starts_with($file, __DIR__ . '/') && !str_ends_with($file, '.php'))
+    return false;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$desktop = Desktop::IsDesktop();
+$cacheDir = $desktop ? Desktop::CacheDir() : (getenv('XECONTROL_CACHE') ?: __DIR__ . '/../storage/cache');
+@mkdir($cacheDir, 0775, true);
+$releases = new Releases($cacheDir);
+
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+
+function json_out(mixed $data, int $status = 200): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function body(): array
+{
+    $data = json_decode((string)file_get_contents('php://input'), true);
+    return is_array($data) ? $data : [];
+}
+
+function str_in(array $b, string $k): string
+{
+    return is_string($b[$k] ?? null) ? trim($b[$k]) : '';
+}
+
+/** This app's own version (its manifest beside the code). */
+function own_version(): string
+{
+    $dir = Desktop::IsDesktop() ? Desktop::AppDir() : dirname(__DIR__);
+    $m = json_decode((string)@file_get_contents($dir . '/phpxe-desktop.json'), true);
+    return is_array($m) ? (string)($m['version'] ?? '') : '';
+}
+
+/** xe-market's command, if it's installed (yours, then everyone's). */
+function market_file(): ?string
+{
+    $home = rtrim((string)getenv('HOME'), '/');
+    foreach ([$home !== '' ? "$home/.local/bin/xe-market" : null, '/usr/local/bin/xe-market'] as $f)
+        if ($f !== null && is_file($f) && is_executable($f))
+            return $f;
+    return null;
+}
+
+if ($method === 'POST')
+{
+    $host = preg_replace('~:\d+$~', '', strtolower($_SERVER['HTTP_HOST'] ?? ''));
+    if (($_SERVER['HTTP_X_XE_CONTROL'] ?? '') !== '1' || !in_array($host, ['127.0.0.1', 'localhost', '[::1]'], true))
+        json_out(['error' => 'Not from xe-control.'], 403);
+    $b = body();
+    ignore_user_abort(true);
+    set_time_limit(0);
+    try
+    {
+        match ($path) {
+            '/api/settings/set' => json_out(['ok' => true, 'out' => Tool::Set(str_in($b, 'key'), str_in($b, 'value'))]),
+            '/api/settings/env' => json_out(['ok' => true, 'out' => Tool::Env(str_in($b, 'name'), is_string($b['value'] ?? null) ? $b['value'] : null)]),
+            '/api/settings/reset' => json_out(['ok' => true, 'out' => Tool::Reset()]),
+            '/api/runtime/default' => json_out(['ok' => true, 'out' => Tool::MakeDefault(str_in($b, 'name'))]),
+            '/api/runtime/detect' => json_out(['ok' => true, 'out' => Tool::Detect()]),
+            '/api/update' => json_out(['ok' => true] + Tool::Update(str_in($b, 'version') ?: null)),
+            '/api/open-market' => json_out(($f = market_file()) !== null && Proc::Start($f) ? ['ok' => true] : ['error' => 'xe-market isn\'t installed here.'], $f ? 200 : 422),
+            default => json_out(['error' => 'Not found'], 404),
+        };
+    }
+    catch (\InvalidArgumentException | \RuntimeException $e)
+    {
+        json_out(['error' => $e->getMessage()], 422);
+    }
+}
+
+if ($path === '/api/state')
+{
+    $info = Tool::Info();
+    $latest = $releases->Latest(!empty($_GET['fresh']));
+    $update = !empty($info['version']) && !empty($latest['version']) && Releases::Compare($latest['version'], $info['version']) > 0;
+    json_out(['tool' => $info, 'latest' => $latest, 'update' => $update, 'control' => own_version(), 'market' => market_file() !== null]);
+}
+
+if ($path === '/api/doctor')
+{
+    try
+    {
+        json_out(['lines' => Tool::Doctor()]);
+    }
+    catch (\RuntimeException $e)
+    {
+        json_out(['error' => $e->getMessage()], 422);
+    }
+}
+
+if ($path === '/api/phpinfo')
+{
+    try
+    {
+        json_out(['text' => Tool::PhpInfo((string)($_GET['name'] ?? ''))]);
+    }
+    catch (\InvalidArgumentException | \RuntimeException $e)
+    {
+        json_out(['error' => $e->getMessage()], 422);
+    }
+}
+
+if ($path === '/' || $path === '/index.php')
+{
+    $page = dirname(__DIR__) . '/build/index.php';
+    if (!is_file($page))
+    {
+        http_response_code(500);
+        echo 'Run composer build first.';
+        exit;
+    }
+    header('Content-Security-Policy: default-src \'self\'; img-src \'self\' data:; style-src \'self\'; script-src \'self\'');
+    (new AssemblyLoader(dirname(__DIR__) . '/build', new PhpImporter()))->Context('index')->Execute();
+    exit;
+}
+
+http_response_code(404);
+echo 'Not found';

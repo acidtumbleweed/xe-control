@@ -1,0 +1,64 @@
+<layout title="xe-control" script="control">
+<div class="app">
+    <header class="top">
+        <h1 class="brand"><img src="/logo.png" alt="" width="28" height="28"> xe-control</h1>
+        <nav class="tabs" role="tablist">
+            <button type="button" role="tab" data-tab="overview" class="active">Overview</button>
+            <button type="button" role="tab" data-tab="windows">App windows</button>
+            <button type="button" role="tab" data-tab="php">PHP</button>
+            <button type="button" role="tab" data-tab="checkup">Check-up</button>
+        </nav>
+        <button type="button" class="right" data-refresh title="Ask again (GitHub too)">↻ Refresh</button>
+    </header>
+
+    <main class="main">
+        <section data-panel="overview">
+            <div class="cards" data-overview><p class="muted">Asking phpxe-desktop…</p></div>
+        </section>
+
+        <section data-panel="windows" hidden>
+            <p class="muted intro">These settings reach every phpxe-desktop app's window on this computer: workarounds for
+                graphics drivers and video. An app reads them when it opens, so close and open it again after a change.
+                Apps built with phpxe-desktop 0.5.2 or later read them (each app carries the launcher it was built with).</p>
+            <div class="settings" data-settings></div>
+            <h2 class="sub">Your own variables</h2>
+            <p class="muted">For anything the options above don't cover. Only graphics, media and toolkit variables
+                (<span data-prefixes></span>), never ones that change how programs load.</p>
+            <ul class="envs" data-envs></ul>
+            <form class="add-env" data-add-env>
+                <input name="name" placeholder="WEBKIT_DISABLE_COMPOSITING_MODE" aria-label="Variable" pattern="[A-Z0-9_]+" required>
+                <input name="value" placeholder="1" aria-label="Value">
+                <button type="submit" class="primary">Add</button>
+            </form>
+            <h2 class="sub">What apps set now</h2>
+            <ul class="sets" data-sets></ul>
+            <div class="bar"><span class="muted small" data-settings-file></span><button type="button" data-reset>Back to the defaults</button></div>
+        </section>
+
+        <section data-panel="php" hidden>
+            <div class="bar">
+                <p class="muted">The PHPs apps can use: this computer's (for apps built to use it) and the ones kept to
+                    bundle into apps you build. Most apps bring their own PHP and need none of these.</p>
+                <button type="button" data-detect>Look for PHPs</button>
+            </div>
+            <h2 class="sub">On this computer</h2>
+            <div class="list" data-system></div>
+            <h2 class="sub">Kept to bundle into apps</h2>
+            <div class="list" data-stored></div>
+        </section>
+
+        <section data-panel="checkup" hidden>
+            <div class="bar"><p class="muted">Is everything an app needs in place?</p><button type="button" data-run-checkup>Check again</button></div>
+            <ul class="checkup" data-checkup></ul>
+        </section>
+    </main>
+
+    <div class="sheet" data-sheet hidden>
+        <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+            <header><h2 id="sheet-title" data-sheet-title></h2><input type="search" placeholder="Find" data-sheet-find aria-label="Find"><button type="button" data-sheet-close aria-label="Close">✕</button></header>
+            <pre data-sheet-text></pre>
+        </div>
+    </div>
+    <div class="toast" data-toast hidden></div>
+</div>
+</layout>
