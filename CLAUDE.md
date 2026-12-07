@@ -15,7 +15,7 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   settings). HTTP = `Http` (https only; tests set `Http::$transport`). GitHub release text is shown with textContent.
 - The page builds DOM with `h()` (textContent), never innerHTML; CSP self only. POSTs need `X-Xe-Control: 1` + a local
   Host. Check new screens in dark and light.
-- Tests (must stay green): `composer test` (with `PHPXE_DESKTOP=<phpxe-desktop ≥0.5.2>` it also runs the real command
+- Tests (must stay green): `composer test` (with `PHPXE_DESKTOP=<phpxe-desktop ≥0.5.3>` it also runs the real command
   and the routes on php -S). Browser checks with Playwright against
   `XECONTROL_TOOL=… XECONTROL_CACHE=… PHPXE_SETTINGS=… php -S 127.0.0.1:8190 -t public public/index.php`.
 - Releases as xe-market's: tag `v<version>` = phpxe-desktop.json's version; signed with PHPXE_SIGNING_KEY, packed.

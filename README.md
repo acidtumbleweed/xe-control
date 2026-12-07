@@ -23,7 +23,8 @@ installer puts both on your computer. xe-market updates them but never removes t
   Plus **your own variables**: only graphics, media and toolkit ones (`WEBKIT_ GST_ GDK_ GTK_ GSK_ LIBGL_ MESA_ __GL_
   __NV_ __EGL_ LIBVA_ VDPAU_`), never ones that change how programs load. "What apps set now" lists every variable an
   app's window would get and why; a variable already set in your environment wins. Apps built with phpxe-desktop
-  0.5.2 or later read the settings (each app carries the launcher it was built with).
+  0.5.3 or later read the settings (each app carries the launcher it was built with; 0.5.2 already turns DMA-BUF off
+  with NVIDIA's driver).
 - **PHP**: the PHPs on this computer (**Make default**, **Look for PHPs**) and the ones kept to bundle into apps you
   build, each with **PHP info** (`php -i`, run as apps run it, with a find box).
 - **Check-up**: `phpxe-desktop doctor`, line by line.
