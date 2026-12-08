@@ -139,6 +139,58 @@ final class Tool
         return self::Run(['runtime', 'detect'], 120);
     }
 
+    /** The PHP versions the Static PHP workflow builds (`runtime fetch <minor>`), newest first. */
+    public const FETCHABLE = ['8.4', '8.3'];
+
+    /** Downloads a static PHP to bundle into apps (`runtime fetch`: checked against its .sha256 by the command). */
+    public static function Fetch(string $minor): string
+    {
+        if (!in_array($minor, self::FETCHABLE, true))
+            throw new \InvalidArgumentException('PHP ' . implode(' or ', self::FETCHABLE) . ' can be downloaded.');
+        return self::Run(['runtime', 'fetch', $minor], 900);
+    }
+
+    /**
+     * Installed apps and what each needs (`info --json` `apps`), with what can be done about it: `fix` per
+     * requirement = 'update' (the newest phpxe-desktop, $newest, fits), 'market' (another app: xe-market gets it) or
+     * null (nothing here can: e.g. a phpxe-desktop newer than any release); a system app's PHP that doesn't fit gets the
+     * distribution's packages (`Packages::For`). null = this phpxe-desktop doesn't report apps (older than 0.5.7).
+     */
+    public static function Apps(array $info, ?string $newest, ?string $family = null): ?array
+    {
+        if (!is_array($info['apps'] ?? null))
+            return null;
+        $out = [];
+        foreach ($info['apps'] as $a)
+        {
+            if (!is_array($a) || !is_string($a['id'] ?? null))
+                continue;
+            $needs = [];
+            foreach (is_array($a['needs'] ?? null) ? $a['needs'] : [] as $n)
+            {
+                if (!is_array($n) || !is_string($n['name'] ?? null) || !is_string($n['range'] ?? null))
+                    continue;
+                $command = $n['name'] === 'phpxe-desktop';
+                $fix = null;
+                if (empty($n['ok']))
+                    $fix = !$command ? 'market' : ($newest !== null && Range::Allows($newest, $n['range']) ? 'update' : null);
+                $needs[] = ['name' => $n['name'], 'range' => $n['range'], 'have' => is_string($n['have'] ?? null) ? $n['have'] : null,
+                    'ok' => !empty($n['ok']), 'command' => $command, 'fix' => $fix];
+            }
+            $php = is_array($a['php'] ?? null) ? $a['php'] : ['mode' => 'unknown'];
+            if (($php['mode'] ?? '') === 'system' && empty($php['using']))
+            {
+                $missing = array_values(array_filter((array)($php['missing'] ?? []), 'is_string'));
+                $php['packages'] = Packages::For(empty($php['versionFound']) ? (array)($php['extensions'] ?? []) : $missing, null, $family);
+            }
+            $ok = !in_array(false, array_column($needs, 'ok'), true) && (($php['mode'] ?? '') !== 'system' || !empty($php['using']));
+            $out[] = ['id' => $a['id'], 'name' => (string)($a['name'] ?? '') ?: $a['id'], 'version' => (string)($a['version'] ?? ''),
+                'kind' => (string)($a['kind'] ?? 'window'), 'system' => !empty($a['system']), 'needs' => $needs, 'php' => $php, 'ok' => $ok];
+        }
+        usort($out, fn($x, $y) => [$x['ok'], strtolower($x['name'])] <=> [$y['ok'], strtolower($y['name'])]);
+        return $out;
+    }
+
     /** The check-up (`doctor`): its lines, each ok or not. */
     public static function Doctor(): array
     {

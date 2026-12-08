@@ -8,6 +8,8 @@
  */
 
 use XeControl\Http;
+use XeControl\Packages;
+use XeControl\Range;
 use XeControl\Releases;
 use XeControl\Tool;
 
@@ -145,6 +147,56 @@ test('The command: arguments as asked, wrong values refused before it runs, an o
     putenv('PATH=/nonexistent');
     same(['installed' => false], Tool::Info());
     throws(fn() => Tool::Reset(), 'isn\'t installed');
+});
+
+test('Packages: the distribution is read from os-release; each one names its own packages', function () use ($tmp) {
+    file_put_contents("$tmp/os-release", "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n");
+    Packages::$osRelease = "$tmp/os-release";
+    same('debian', Packages::Family());
+    same('sudo apt install php-cli php-pgsql php-mbstring php-xml', Packages::For(['pdo_pgsql', 'pgsql', 'mbstring', 'dom', 'ctype', 'json'])['command'],
+        'one package for several extensions; built-in ones need nothing');
+    same('sudo apt install php8.3-cli php8.3-sqlite3', Packages::For(['pdo_sqlite'], '8.3')['command']);
+    file_put_contents("$tmp/os-release", "ID=fedora\n");
+    same('sudo dnf install php-cli php-pdo php-pecl-imagick', Packages::For(['pdo_sqlite', 'imagick'])['command']);
+    $arch = Packages::For(['gd', 'bcmath'], null, 'arch');
+    same('sudo pacman -S --needed php php-gd', $arch['command']);
+    same(['gd', 'bcmath'], $arch['ini'], 'Arch: switched on in php.ini');
+    same(null, Packages::For(['gd'], null, 'plan9')['command']);
+    same('sudo apt install php-cli', Packages::For(['bad; rm -rf /', '../x'], '8.3; x', 'debian')['command'], 'nothing odd reaches the command');
+    file_put_contents("$tmp/os-release", "ID=gentoo\n");
+    same(null, Packages::Family());
+});
+
+test('Apps: what each installed app needs, with what can be done about it; an older command says nothing', function () {
+    same(null, Tool::Apps(['version' => '0.5.6'], '0.5.7'), 'no apps key = an older phpxe-desktop');
+    $info = ['apps' => [
+        ['id' => 'com.example.fine', 'name' => 'Fine', 'version' => '1.0.0', 'needs' => [['name' => 'phpxe-desktop', 'range' => '>=0.5', 'have' => '0.5.7', 'ok' => true]], 'php' => ['mode' => 'bundled']],
+        ['id' => 'com.example.writer', 'name' => 'Writer', 'version' => '2.1.0', 'needs' => [
+            ['name' => 'phpxe-desktop', 'range' => '>=0.5.7', 'have' => '0.5.6', 'ok' => false],
+            ['name' => 'com.example.agent', 'range' => '^0.2', 'have' => null, 'ok' => false],
+            ['name' => 'phpxe-desktop', 'range' => '>=9', 'have' => '0.5.6', 'ok' => false]],
+            'php' => ['mode' => 'system', 'version' => '>=8.2', 'extensions' => ['mbstring', 'pdo_pgsql'], 'using' => null, 'versionFound' => true, 'missing' => ['pdo_pgsql']]],
+        'junk', ['name' => 'no id'],
+    ]];
+    $apps = Tool::Apps($info, '0.5.7', 'debian');
+    same(['Writer', 'Fine'], array_column($apps, 'name'), 'the ones that need something first');
+    same([false, true], array_column($apps, 'ok'));
+    same(['update', 'market', null], array_column($apps[0]['needs'], 'fix'), 'update when the newest fits; another app = xe-market; nothing newer = nothing to press');
+    same('sudo apt install php-cli php-pgsql', $apps[0]['php']['packages']['command'], 'only what the nearest PHP lacks');
+    $info['apps'][1]['php']['versionFound'] = false;
+    same('sudo apt install php-cli php-mbstring php-pgsql', Tool::Apps($info, null, 'debian')[0]['php']['packages']['command'], 'no PHP of that version: all of them');
+    same([null, 'market', null], array_column(Tool::Apps($info, null, 'debian')[0]['needs'], 'fix'), 'no release known: no update button');
+    ok(Range::Allows('0.5.7', '>=0.5.7') && !Range::Allows('0.5.6', '^0.5.7'), 'ranges as phpxe-desktop reads them');
+});
+
+test('PHP downloads: only the versions the workflow builds reach the command', function () use ($tmp) {
+    $log = "$tmp/fetch.log";
+    Tool::$path = stub("$tmp/stub-fetch", $log);
+    Tool::Fetch('8.4');
+    throws(fn() => Tool::Fetch('8.4; rm'), 'can be downloaded');
+    throws(fn() => Tool::Fetch('7.4'), 'can be downloaded');
+    same(['runtime fetch 8.4'], file($log, FILE_IGNORE_NEW_LINES));
+    Tool::$path = null;
 });
 
 test('Updating: one installed for everyone (a folder you can\'t write) says to use sudo', function () use ($tmp) {

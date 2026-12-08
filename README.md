@@ -25,8 +25,14 @@ installer puts both on your computer. xe-market updates them but never removes t
   app's window would get and why; a variable already set in your environment wins. Apps built with phpxe-desktop
   0.5.3 or later read the settings (each app carries the launcher it was built with; 0.5.2 already turns DMA-BUF off
   with NVIDIA's driver).
+- **Apps**: every installed app and what it needs besides its own file (phpxe-desktop 0.5.7+ `info --json` `apps`):
+  the `phpxe-desktop` command at some version (**Update phpxe-desktop** when the newest release fits), other apps
+  (**Get it in xe-market**, which installs them at a version that fits), and for apps that use this computer's PHP the
+  PHP they'd get, or why none fits with the distribution's packages to install (`apt`, `dnf`, `pacman`, `zypper`; a
+  **Copy** button: xe-control never runs sudo) and **Look for PHPs** afterwards. Overview says which apps need something.
 - **PHP**: the PHPs on this computer (**Make default**, **Look for PHPs**) and the ones kept to bundle into apps you
-  build, each with **PHP info** (`php -i`, run as apps run it, with a find box).
+  build, each with **PHP info** (`php -i`, run as apps run it, with a find box), and **Download a PHP to bundle**
+  (`runtime fetch 8.4|8.3`: the static PHPs phpxe-desktop's workflow builds, checked against their .sha256).
 - **Check-up**: `phpxe-desktop doctor`, line by line.
 
 xe-control never edits phpxe-desktop's files itself: everything goes through the `phpxe-desktop` command (`info --json`,

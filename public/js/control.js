@@ -1,5 +1,5 @@
-// xe-control's page: Overview (phpxe-desktop and its updates), App windows (settings.json), PHP (runtimes, php -i),
-// Check-up (doctor). Everything shown is built with textContent; release notes are GitHub's text.
+// xe-control's page: Overview (phpxe-desktop and its updates), Apps (what installed apps need, and how to get it),
+// App windows (settings.json), PHP (runtimes, php -i, downloads), Check-up (doctor). Everything shown is built with textContent; release notes are GitHub's text.
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -107,11 +107,101 @@ function overview() {
   }
   const market = h('button', { type: 'button', disabled: !d.market }, 'Open xe-market');
   market.onclick = () => act(market, () => api('/api/open-market', {}));
+  if (d.apps) {
+    const short = d.apps.filter((a) => !a.ok);
+    const go = h('button', { type: 'button' }, 'Apps →');
+    go.onclick = () => tab('apps');
+    cards.push(h('div', { class: 'card' },
+      h('h2', {}, 'Apps'),
+      h('p', {}, `${d.apps.length} installed.`),
+      short.length ? h('p', { class: 'warn' }, `${short.map((a) => a.name).join(', ')} need${short.length === 1 ? 's' : ''} something.`)
+        : h('p', { class: 'good-text' }, 'Each has what it needs.'),
+      go));
+  }
   cards.push(h('div', { class: 'card' },
     h('h2', {}, 'xe-control ', h('span', { class: 'version' }, d.control)),
     h('p', { class: 'muted' }, 'xe-control and xe-market come with phpxe-desktop: they\'re updated in xe-market, and stay installed.'),
     market));
   box.replaceChildren(...cards);
+}
+
+// endregion
+
+// region apps
+
+async function copy(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied: paste it in a terminal${what ? ` ${what}` : ''}.`);
+  } catch {
+    toast(`Type it in a terminal: ${text}`);
+  }
+}
+
+/** One requirement: what's here, and the button that gets it. */
+function needRow(n, d) {
+  const what = n.command ? 'phpxe-desktop' : n.name;
+  const head = h('span', {}, h('code', {}, `${what} ${n.range}`), ' ',
+    h('span', { class: n.ok ? 'good-text' : 'bad-text' }, n.ok ? `✓ ${n.have}` : n.have ? `${n.have} is installed` : 'not installed'));
+  let action = null;
+  if (n.fix === 'update') {
+    action = h('button', { type: 'button', class: 'primary' }, `Update phpxe-desktop to ${d.latest.version}`);
+    action.onclick = () => act(action, () => { action.textContent = 'Downloading…'; return api('/api/update', {}); }, (r) => r.out.split('\n').pop() || 'Updated.');
+  } else if (n.fix === 'market') {
+    action = h('button', { type: 'button', disabled: !d.market }, 'Get it in xe-market');
+    action.onclick = () => act(action, () => api('/api/open-market', {}), `xe-market is opening: find ${n.name} there.`);
+  } else if (!n.ok && n.command) {
+    action = h('span', { class: 'muted small' }, 'No phpxe-desktop release is new enough yet.');
+  }
+  return h('li', {}, head, action);
+}
+
+/** A system app's PHP: the one it gets, or why none fits and the packages that would fix it. */
+function phpRow(p) {
+  if (p.mode === 'bundled') return h('li', {}, h('span', { class: 'muted' }, 'Brings its own PHP.'));
+  if (p.mode !== 'system') return h('li', {}, h('span', { class: 'muted' }, 'Its PHP can\'t be read from its file.'));
+  const want = `PHP ${p.version || 'any version'}${p.extensions?.length ? ` with ${p.extensions.join(', ')}` : ''}`;
+  if (p.using) return h('li', {}, h('span', {}, h('code', {}, want), ' ', h('span', { class: 'good-text' }, `✓ ${p.using.version}`), h('span', { class: 'muted small' }, ` (${p.using.source})`)));
+  const fix = [];
+  const pk = p.packages || {};
+  const what = p.versionFound ? (p.missing?.length ? `It's missing ${p.missing.join(', ')}.` : '') : 'No PHP here has the right version.';
+  if (pk.command) {
+    const copyBtn = h('button', { type: 'button' }, 'Copy');
+    copyBtn.onclick = () => copy(pk.command, 'then press Look for PHPs');
+    fix.push(h('div', { class: 'fix' }, h('pre', { class: 'cmd' }, pk.command), copyBtn));
+    if (pk.ini?.length) fix.push(h('p', { class: 'muted small' }, `Then switch on ${pk.ini.map((e) => `extension=${e}`).join(', ')} in /etc/php/php.ini.`));
+  } else {
+    fix.push(h('p', { class: 'muted small' }, 'Install it with your system\'s package manager.'));
+  }
+  const look = h('button', { type: 'button' }, 'Look for PHPs');
+  look.onclick = () => act(look, () => api('/api/runtime/detect', {}), (r) => r.out.split('\n').pop() || 'Done.');
+  return h('li', { class: 'php-fix' },
+    h('span', {}, h('code', {}, want), ' ', h('span', { class: 'bad-text' }, 'none fits')),
+    h('p', { class: 'small' }, what, ' Once it\'s installed, phpxe-desktop needs to know: ', look),
+    ...fix);
+}
+
+function apps() {
+  const d = state.data;
+  const box = $('[data-apps]');
+  const count = $('[data-apps-count]');
+  const short = (d.apps || []).filter((a) => !a.ok).length;
+  count.textContent = short ? ` ${short}` : '';
+  count.className = short ? 'accent' : '';
+  if (!d.apps) {
+    box.replaceChildren(h('p', { class: 'warn' }, d.tool.installed ? 'Update phpxe-desktop (Overview) to see what apps need here: 0.5.7 and later say.' : 'phpxe-desktop isn\'t installed.'));
+    return;
+  }
+  if (!d.apps.length) {
+    box.replaceChildren(h('p', { class: 'muted' }, 'No apps installed yet: xe-market installs them.'));
+    return;
+  }
+  box.replaceChildren(...d.apps.map((a) => h('div', { class: `app-needs${a.ok ? '' : ' short'}` },
+    h('div', { class: 'card-head' },
+      h('h3', {}, a.name, ' ', h('span', { class: 'version' }, a.version), ' ',
+        a.system ? h('span', { class: 'tag' }, 'For everyone') : null, a.kind === 'console' ? h('span', { class: 'tag' }, 'Command') : null),
+      h('span', { class: a.ok ? 'good-text small' : 'warn small' }, a.ok ? 'Has what it needs' : 'Needs something')),
+    h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php)))));
 }
 
 // endregion
@@ -214,7 +304,10 @@ function php() {
   $('[data-stored]').replaceChildren(...(rts.stored.length ? rts.stored.map((r) => h('div', { class: 'row' },
     h('div', { class: 'grow' }, h('h3', {}, r.name, ' ', h('span', { class: 'version' }, `PHP ${r.version}`), ' ', h('span', { class: 'tag' }, r.kind || 'runtime')),
       h('p', { class: 'muted small' }, `${size(r.bytes)} · ${r.extensions.length} extensions · ${r.target}`)),
-    info(r.name))) : [h('p', { class: 'muted' }, 'None. Developers make them with phpxe-desktop runtime fetch or runtime pack.')]));
+    info(r.name))) : [h('p', { class: 'muted' }, 'None. Download one below, or make one with phpxe-desktop runtime pack.')]));
+  const sel = $('[data-fetch-versions]');
+  const have = new Set(rts.stored.map((r) => r.name));
+  sel.replaceChildren(...(state.data.fetchable || []).map((v) => h('option', { value: v }, `PHP ${v}${have.has(`php-${v}-static`) ? ' (again)' : ''}`)));
 }
 
 // endregion
@@ -237,6 +330,7 @@ async function checkup() {
 
 function draw() {
   overview();
+  apps();
   windows();
   php();
 }
@@ -266,6 +360,13 @@ $('[data-add-env]').onsubmit = (e) => {
   e.preventDefault();
   const f = e.target;
   act(f.querySelector('button'), () => api('/api/settings/env', { name: f.name.value.trim(), value: f.value.value }), `${f.name.value.trim()} added.`).then(() => f.reset());
+};
+$('[data-fetch]').onsubmit = (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button');
+  const v = e.target.version.value;
+  act(btn, () => { btn.textContent = 'Downloading…'; return api('/api/runtime/fetch', { version: v }); }, (r) => r.out.split('\n').pop() || `PHP ${v} is kept to bundle.`)
+    .finally(() => (btn.textContent = 'Download'));
 };
 $('[data-sheet-close]').onclick = () => ($('[data-sheet]').hidden = true);
 $('[data-sheet]').addEventListener('click', (e) => { if (e.target === $('[data-sheet]')) $('[data-sheet]').hidden = true; });

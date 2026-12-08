@@ -4,6 +4,7 @@
         <h1 class="brand"><img src="/logo.png" alt="" width="28" height="28"> xe-control</h1>
         <nav class="tabs" role="tablist">
             <button type="button" role="tab" data-tab="overview" class="active">Overview</button>
+            <button type="button" role="tab" data-tab="apps">Apps<b data-apps-count></b></button>
             <button type="button" role="tab" data-tab="windows">App windows</button>
             <button type="button" role="tab" data-tab="php">PHP</button>
             <button type="button" role="tab" data-tab="checkup">Check-up</button>
@@ -14,6 +15,13 @@
     <main class="main">
         <section data-panel="overview">
             <div class="cards" data-overview><p class="muted">Asking phpxe-desktop…</p></div>
+        </section>
+
+        <section data-panel="apps" hidden>
+            <p class="muted intro">What each installed app needs besides itself: the phpxe-desktop command, other apps, and
+                for apps that use this computer's PHP, a PHP with the right version and extensions. Apps bring phpxe and
+                their other code inside their own file.</p>
+            <div class="list" data-apps></div>
         </section>
 
         <section data-panel="windows" hidden>
@@ -45,6 +53,13 @@
             <div class="list" data-system></div>
             <h2 class="sub">Kept to bundle into apps</h2>
             <div class="list" data-stored></div>
+            <form class="fetch" data-fetch>
+                <div class="grow"><h3>Download a PHP to bundle</h3>
+                    <p class="muted small">A static PHP built by phpxe-desktop's own workflow (checked against its .sha256),
+                        for apps you build with a bundled PHP. Apps you install don't need it.</p></div>
+                <select name="version" aria-label="PHP version" data-fetch-versions></select>
+                <button type="submit">Download</button>
+            </form>
         </section>
 
         <section data-panel="checkup" hidden>
