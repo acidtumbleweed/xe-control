@@ -15,6 +15,8 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   (update | market | null), for a system app whose PHP doesn't fit `Packages::For` (distro family from os-release;
   only `[a-z0-9_]` extension names reach the command text, which is only shown/copied, never run). `Range` = a copy of
   xe-market's (phpxe-desktop's version.rs rules). `Tool::FETCHABLE` = the versions the Static PHP workflow builds.
+- **Command versions** = `Tool::Commands($info, $apps)` over `info --json` `commands` (shared + kept beside it, each with
+  the apps it serves, as phpxe-desktop's `requires::command_for` picks); `Forget` = `update --forget` (only unused ones offered).
 - **Programs** = `Proc` (argv, never a shell; `Env()` drops PHPXE_* except PHPXE_SETTINGS, and our bundled PHP's
   settings). HTTP = `Http` (https only; tests set `Http::$transport`). GitHub release text is shown with textContent.
 - The page builds DOM with `h()` (textContent), never innerHTML; CSP self only. POSTs need `X-Xe-Control: 1` + a local

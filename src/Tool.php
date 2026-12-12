@@ -191,6 +191,50 @@ final class Tool
         return $out;
     }
 
+    /**
+     * Every version of the phpxe-desktop command on this computer (`info --json` `commands`): the shared one and those
+     * kept beside it for apps that need another, each with the apps it serves (the shared one when it fits, else the
+     * newest kept one that does: phpxe-desktop's requires::command_for). [] = this command doesn't report them.
+     */
+    public static function Commands(array $info, ?array $apps): array
+    {
+        $c = is_array($info['commands'] ?? null) ? $info['commands'] : null;
+        if ($c === null)
+            return [];
+        $shared = is_string($c['shared'] ?? null) ? $c['shared'] : null;
+        $kept = [];
+        foreach (is_array($c['stored'] ?? null) ? $c['stored'] : [] as $k)
+            if (is_array($k) && is_string($k['version'] ?? null) && preg_match('~^\d+\.\d+\.\d+[0-9A-Za-z.\-+]*$~', $k['version']))
+                $kept[$k['version']] = ['version' => $k['version'], 'file' => (string)($k['file'] ?? ''), 'kept' => true, 'apps' => []];
+        uksort($kept, fn($a, $b) => Range::Compare($b, $a));
+        $out = $shared !== null ? [$shared . '#shared' => ['version' => $shared, 'file' => (string)($info['file'] ?? ''), 'kept' => false, 'apps' => []]] : [];
+        $out += $kept;
+        foreach ($apps ?? [] as $a)
+            foreach ($a['needs'] as $n)
+            {
+                if (!$n['command'])
+                    continue;
+                $by = $shared !== null && Range::Allows($shared, $n['range']) ? "$shared#shared" : null;
+                foreach ($by === null ? array_keys($kept) : [] as $v)
+                    if (Range::Allows($v, $n['range']))
+                    {
+                        $by = $v;
+                        break;
+                    }
+                if ($by !== null)
+                    $out[$by]['apps'][] = $a['name'];
+            }
+        return array_values($out);
+    }
+
+    /** Removes a kept version (`update --forget`). */
+    public static function Forget(string $version): string
+    {
+        if (!preg_match('~^\d+\.\d+\.\d+[0-9A-Za-z.\-+]*$~', $version))
+            throw new \InvalidArgumentException("\"$version\" isn't a version.");
+        return self::Run(['update', '--forget', $version], 60);
+    }
+
     /** The check-up (`doctor`): its lines, each ok or not. */
     public static function Doctor(): array
     {

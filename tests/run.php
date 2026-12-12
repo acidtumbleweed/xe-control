@@ -167,6 +167,18 @@ test('Packages: the distribution is read from os-release; each one names its own
     same(null, Packages::Family());
 });
 
+test('Command versions: the shared one and kept ones, each with the apps it serves', function () {
+    $info = ['file' => '/home/x/.local/bin/phpxe-desktop', 'commands' => ['shared' => '0.6.0', 'stored' => [['version' => '0.4.9', 'file' => '/k/0.4.9/phpxe-desktop'], ['version' => '0.5.6', 'file' => '/k/0.5.6/phpxe-desktop'], ['version' => 'bad', 'file' => '']]]];
+    $apps = [['name' => 'New', 'needs' => [['command' => true, 'range' => '>=0.5.7']]], ['name' => 'Old', 'needs' => [['command' => true, 'range' => '<0.6']]],
+        ['name' => 'Agent', 'needs' => [['command' => false, 'range' => '^1']]]];
+    $c = Tool::Commands($info, $apps);
+    same(['0.6.0', '0.5.6', '0.4.9'], array_column($c, 'version'));
+    same([['New'], ['Old'], []], array_column($c, 'apps'), 'the newest kept one that fits');
+    same([false, true, true], array_column($c, 'kept'));
+    same([], Tool::Commands(['version' => '0.5.0'], $apps), 'an older command says nothing');
+    throws(fn() => Tool::Forget('1; rm'), 'isn\'t a version');
+});
+
 test('Apps: what each installed app needs, with what can be done about it; an older command says nothing', function () {
     same(null, Tool::Apps(['version' => '0.5.6'], '0.5.7'), 'no apps key = an older phpxe-desktop');
     $info = ['apps' => [

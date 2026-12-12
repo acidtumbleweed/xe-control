@@ -25,6 +25,7 @@ installer puts both on your computer. xe-market updates them but never removes t
   app's window would get and why; a variable already set in your environment wins. Apps built with phpxe-desktop
   0.5.3 or later read the settings (each app carries the launcher it was built with; 0.5.2 already turns DMA-BUF off
   with NVIDIA's driver).
+- **phpxe-desktop versions** (Apps tab): the command and every version kept beside it for apps that need another, with the apps each serves; unused kept ones can be removed.
 - **Apps**: every installed app and what it needs besides its own file (phpxe-desktop 0.5.7+ `info --json` `apps`):
   the `phpxe-desktop` command at some version (**Update phpxe-desktop** when the newest release fits), other apps
   (**Get it in xe-market**, which installs them at a version that fits), and for apps that use this computer's PHP the

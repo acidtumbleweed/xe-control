@@ -4,6 +4,7 @@
  * xe-control's front controller: every request that isn't a file in public/ comes here.
  *
  *   GET  /                        the page (Overview, App windows, PHP, Check-up; drawn by js/control.js)
+ *   POST /api/command/forget {version}   remove a kept version of the command
  *   GET  /api/state[?fresh=1]     phpxe-desktop here (`info --json`) + its newest release + this app's version
  *                                 + installed apps and what they need (`apps`, with fixes) + what can be downloaded
  *   GET  /api/doctor              the check-up's lines
@@ -93,6 +94,7 @@ if ($method === 'POST')
             '/api/settings/reset' => json_out(['ok' => true, 'out' => Tool::Reset()]),
             '/api/runtime/default' => json_out(['ok' => true, 'out' => Tool::MakeDefault(str_in($b, 'name'))]),
             '/api/runtime/detect' => json_out(['ok' => true, 'out' => Tool::Detect()]),
+            '/api/command/forget' => json_out(['ok' => true, 'out' => Tool::Forget(str_in($b, 'version'))]),
             '/api/runtime/fetch' => json_out(['ok' => true, 'out' => Tool::Fetch(str_in($b, 'version'))]),
             '/api/update' => json_out(['ok' => true] + Tool::Update(str_in($b, 'version') ?: null)),
             '/api/open-market' => json_out(($f = market_file()) !== null && Proc::Start($f) ? ['ok' => true] : ['error' => 'xe-market isn\'t installed here.'], $f ? 200 : 422),
@@ -112,7 +114,7 @@ if ($path === '/api/state')
     $update = !empty($info['version']) && !empty($latest['version']) && Releases::Compare($latest['version'], $info['version']) > 0;
     $apps = Tool::Apps($info, !empty($latest['version']) ? ltrim((string)$latest['version'], 'v') : null);
     json_out(['tool' => $info, 'latest' => $latest, 'update' => $update, 'control' => own_version(), 'market' => market_file() !== null,
-        'apps' => $apps, 'fetchable' => Tool::FETCHABLE]);
+        'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE]);
 }
 
 if ($path === '/api/doctor')

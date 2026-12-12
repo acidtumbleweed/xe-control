@@ -181,7 +181,25 @@ function phpRow(p) {
     ...fix);
 }
 
+// Every version of the phpxe-desktop command here: the shared one and those kept beside it, with the apps each serves.
+function commands() {
+  const d = state.data;
+  const box = $('[data-commands]');
+  const list = d.commands || [];
+  if (!list.length) {
+    box.replaceChildren(h('p', { class: 'muted' }, d.tool.installed ? 'Update phpxe-desktop to see the versions kept here.' : 'phpxe-desktop isn\'t installed.'));
+    return;
+  }
+  box.replaceChildren(...list.map((c) => h('div', { class: 'app-needs' },
+    h('div', { class: 'card-head' },
+      h('h3', {}, 'phpxe-desktop ', h('span', { class: 'version' }, c.version), ' ', h('span', { class: 'tag' }, c.kept ? 'Kept beside it' : 'The command')),
+      c.kept && !c.apps.length ? h('button', { type: 'button', onclick: (e) => act(e.target, () => api('/api/command/forget', { version: c.version }), `Removed ${c.version}.`) }, 'Remove') : null),
+    h('p', { class: 'muted small' }, c.apps.length ? `Used by ${c.apps.join(', ')}` : (c.kept ? 'No installed app uses it now.' : 'Every app that needs no other version.')),
+    c.file ? h('p', { class: 'muted small mono' }, c.file) : null)));
+}
+
 function apps() {
+  commands();
   const d = state.data;
   const box = $('[data-apps]');
   const count = $('[data-apps-count]');
