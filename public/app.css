@@ -135,3 +135,48 @@ button.primary.danger-fill { background: var(--bad); border-color: var(--bad); c
 .needs .fix pre { flex: 1; margin: 0; }
 .fetch { display: flex; align-items: center; gap: 10px; margin-top: 14px; max-width: 1000px; background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px; }
 .fetch p { margin: 2px 0 0; }
+
+/* Apps: one line each (icon, name, size, status marks), details on a click. */
+.app-row { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.app-row.short { border-color: #e6b450; }
+.app-line { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.app-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; background: none; border: 0; border-radius: 10px; padding: 8px 12px; text-align: left; }
+.app-head:hover:not(:disabled) { background: var(--raise); }
+.app-icon { width: 32px; height: 32px; flex: none; border-radius: 7px; object-fit: contain; }
+.app-icon.letter { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px;
+  color: #fff; background: hsl(var(--hue, 210) 45% 42%); }
+.app-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; }
+.app-name b { overflow: hidden; text-overflow: ellipsis; }
+.running { color: var(--good); font-size: 12px; }
+.app-size { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 64px; text-align: right; }
+.chev { color: var(--muted); width: 10px; }
+.marks { display: inline-flex; gap: 4px; }
+.mark { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 12px; font-weight: 700; cursor: help; }
+.mark.ok { color: var(--good); background: color-mix(in srgb, var(--good) 16%, transparent); }
+.mark.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.mark:focus-visible { outline: 2px solid var(--accent); }
+.mark::after { content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; width: max-content; max-width: 320px;
+  white-space: pre-line; text-align: left; font-weight: 400; font-size: 12px; line-height: 1.45; color: var(--text); background: var(--raise);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3); opacity: 0; pointer-events: none;
+  transition: opacity 0.12s; }
+.mark:hover::after, .mark:focus-visible::after { opacity: 1; }
+.app-detail { border-top: 1px solid var(--line); padding: 10px 14px 12px 56px; display: flex; flex-direction: column; gap: 8px; }
+.app-detail p { margin: 0; }
+.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+
+.dialog-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(620px, 100%); max-height: 100%; display: flex; flex-direction: column; }
+.dialog-box header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.dialog-box header h2 { font-size: 15px; flex: 1; }
+.dialog-body { padding: 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.dialog-body p { margin: 0; }
+.dialog-box footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
+.dialog-box footer:empty { display: none; }
+.parts { display: flex; flex-direction: column; gap: 6px; }
+.part { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.part input { margin-top: 3px; }
+.part .part-about { display: block; margin-top: 2px; }
+.part-size { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.warn-tag { color: #e6b450; border-color: #e6b450; margin-left: 6px; }
+@media (prefers-color-scheme: light) { .warn, .warn-tag { color: #9a6a00; } .warn-tag { border-color: #9a6a00; } .app-row.short { border-color: #c99a2e; } }

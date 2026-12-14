@@ -18,9 +18,6 @@
         </section>
 
         <section data-panel="apps" hidden>
-            <p class="muted intro">Every phpxe-desktop app installed here: the room it takes, Uninstall, and what it needs
-                besides itself (the phpxe-desktop command, other apps, and for apps that use this computer's PHP, a PHP
-                with the right version and extensions).</p>
             <div data-apps-bar></div>
             <div class="list" data-apps></div>
             <h2 class="sub">phpxe-desktop versions here</h2>
@@ -77,6 +74,13 @@
         <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
             <header><h2 id="sheet-title" data-sheet-title></h2><input type="search" placeholder="Find" data-sheet-find aria-label="Find"><button type="button" data-sheet-close aria-label="Close">✕</button></header>
             <pre data-sheet-text></pre>
+        </div>
+    </div>
+    <div class="sheet" data-dialog hidden>
+        <div class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+            <header><h2 id="dialog-title" data-dialog-title></h2><button type="button" data-dialog-close aria-label="Close">✕</button></header>
+            <div class="dialog-body" data-dialog-body></div>
+            <footer data-dialog-foot></footer>
         </div>
     </div>
     <div class="toast" data-toast hidden></div>

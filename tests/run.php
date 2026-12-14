@@ -246,6 +246,61 @@ test('Installed apps: room each takes, who needs whom, and Uninstall through the
     Storage::$cacheRoot = Storage::$dataRoot = null;
 });
 
+test('Apps list: status marks with what\'s missing, icons only where phpxe-desktop installs them', function () use ($tmp) {
+    $icons = "$tmp/share/icons/hicolor/256x256/apps";
+    @mkdir($icons, 0777, true);
+    file_put_contents("$icons/com.example.notes.png", 'png');
+    file_put_contents("$tmp/share/evil.png", 'x');
+    $info = ['apps' => [
+        ['id' => 'com.example.notes', 'name' => 'Notes', 'version' => '1.0.0', 'file' => '/x', 'icon' => "$icons/com.example.notes.png", 'running' => true, 'fileFound' => true,
+            'needs' => [['name' => 'phpxe-desktop', 'range' => '^0.6', 'have' => '0.5.22', 'ok' => false]], 'php' => ['mode' => 'bundled']],
+        ['id' => 'com.example.gone', 'name' => 'Gone', 'version' => '1.0.0', 'file' => '/y', 'icon' => "$tmp/share/evil.png", 'fileFound' => false, 'needs' => [], 'php' => ['mode' => 'unknown']],
+        ['id' => 'com.example.old', 'name' => 'Old', 'version' => '1.0.0', 'file' => '/z', 'needs' => [], 'php' => ['mode' => 'system', 'using' => ['version' => '8.3.1']]],
+    ]];
+    $apps = array_column(Tool::Apps($info, null), null, 'id');
+    $notes = $apps['com.example.notes'];
+    same(['file', 'needs', 'php'], array_column($notes['checks'], 'key'));
+    same([true, false, true], array_column($notes['checks'], 'ok'));
+    ok(str_contains($notes['checks'][1]['detail'], '✗ phpxe-desktop ^0.6: 0.5.22 is installed'), 'the hover names what\'s missing');
+    ok($notes['icon'] && $notes['running'] && !$notes['ok']);
+    $gone = $apps['com.example.gone'];
+    ok(!$gone['icon'], 'an icon anywhere else isn\'t served');
+    same(false, $gone['checks'][0]['ok']);
+    ok(str_contains($gone['checks'][0]['detail'], 'xe-market'), 'a missing file points at xe-market');
+    ok(!$gone['ok'], 'a missing file = needs something');
+    same(['needs', 'php'], array_column($apps['com.example.old']['checks'], 'key'), 'an older command: no file check');
+    ok($apps['com.example.old']['ok']);
+    same("$icons/com.example.notes.png", Tool::Icon($info, 'com.example.notes'));
+    same(null, Tool::Icon($info, 'com.example.gone'));
+    same(null, Tool::Icon($info, 'com.example.nope'));
+});
+
+test('Clean up: the parts phpxe-desktop names, cleared through it; nothing odd reaches it', function () use ($tmp) {
+    $log = "$tmp/cache.log";
+    @mkdir("$tmp/cstub", 0777, true);
+    $file = "$tmp/cstub/phpxe-desktop";
+    $json = json_encode(['id' => 'com.example.notes', 'running' => false, 'bytes' => 30, 'freed' => null, 'parts' => [
+        ['key' => 'copy', 'label' => 'Unpacked app', 'about' => 'x', 'bytes' => 10, 'keep' => false],
+        ['key' => 'app:thumbs', 'label' => 'Thumbnails', 'about' => 'y', 'bytes' => 15, 'keep' => false],
+        ['key' => 'site', 'label' => 'Saved page data', 'about' => 'z', 'bytes' => 5, 'keep' => true],
+        ['key' => '../etc', 'label' => 'bad', 'bytes' => 1],
+    ]]);
+    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\necho 'a warning on stderr'\necho " . escapeshellarg($json) . "\n");
+    chmod($file, 0755);
+    Tool::$path = $file;
+    $c = Tool::Cache('com.example.notes');
+    same(['copy', 'app:thumbs', 'site'], array_column($c['parts'], 'key'), 'only parts with a key phpxe-desktop could name');
+    same([false, false, true], array_column($c['parts'], 'keep'));
+    Tool::ClearCache('com.example.notes', ['copy', 'app:thumbs']);
+    throws(fn() => Tool::ClearCache('com.example.notes', ['../x']), 'isn\'t a part');
+    throws(fn() => Tool::ClearCache('com.example.notes', []), 'Pick something');
+    throws(fn() => Tool::Cache('../etc'), 'isn\'t an app id');
+    same(['cache com.example.notes --json', 'cache com.example.notes --json --clear copy,app:thumbs'], file($log, FILE_IGNORE_NEW_LINES));
+    file_put_contents($file, "#!/bin/sh\necho 'Error: there'\"'\"'s no command \"cache\"'\nexit 1\n");
+    throws(fn() => Tool::Cache('com.example.notes'), 'Update phpxe-desktop');
+    Tool::$path = null;
+});
+
 test('PHP downloads: only the versions the workflow builds reach the command', function () use ($tmp) {
     $log = "$tmp/fetch.log";
     Tool::$path = stub("$tmp/stub-fetch", $log);

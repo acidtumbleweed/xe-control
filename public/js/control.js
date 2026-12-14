@@ -51,7 +51,7 @@ async function act(btn, fn, done) {
 
 let savedSort = null;
 try { savedSort = localStorage.getItem('xc-apps-sort'); } catch {}
-const state = { data: null, tab: 'overview', checkup: null, sizes: null, sort: SORT_KEYS.includes(savedSort) ? savedSort : 'needs' };
+const state = { data: null, tab: 'overview', checkup: null, sizes: null, open: new Set(), sort: SORT_KEYS.includes(savedSort) ? savedSort : 'needs' };
 
 function size(bytes) {
   return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round((bytes || 0) / 1e3)} KB`;
@@ -216,11 +216,12 @@ async function loadSizes() {
 
 const PARTS = [['file', 'its file'], ['unpacked', 'the copy it runs from'], ['cache', 'cache'], ['data', 'what it saved']];
 
+/** The room an app takes, part by part (in its details). */
 function sizeLine(a) {
   const s = state.sizes?.apps?.[a.id];
-  if (!s) return h('p', { class: 'muted small app-size' }, state.sizes?.failed ? 'Its size couldn\'t be measured.' : 'Measuring…');
+  if (!s) return h('p', { class: 'muted small' }, state.sizes?.failed ? 'Its size couldn\'t be measured.' : 'Measuring…');
   const parts = PARTS.filter(([k]) => s[k] > 0).map(([k, label]) => `${label} ${size(s[k])}`);
-  return h('p', { class: 'app-size small' }, h('b', {}, size(s.total)), parts.length ? h('span', { class: 'muted' }, ` · ${parts.join(' · ')}`) : null,
+  return h('p', { class: 'small' }, h('b', {}, size(s.total)), parts.length ? h('span', { class: 'muted' }, ` · ${parts.join(' · ')}`) : null,
     s.php ? h('span', { class: 'muted' }, ` · shares a ${size(s.php)} PHP`) : null);
 }
 
@@ -244,14 +245,112 @@ function appsBar(list) {
     apps();
   };
   return h('div', { class: 'bar apps-bar' },
-    h('p', {}, `${list.length} app${list.length === 1 ? '' : 's'} installed`,
-      all !== null ? h('span', { class: 'muted' }, ` · ${size(all)} together${shared ? `, plus ${size(shared)} of shared PHP` : ''}`) : h('span', { class: 'muted' }, ' · measuring…')),
+    h('p', {}, `${list.length} app${list.length === 1 ? '' : 's'}`,
+      all !== null ? h('span', { class: 'muted' }, ` · ${size(all)}${shared ? ` + ${size(shared)} shared PHP` : ''}`) : h('span', { class: 'muted' }, ' · measuring…')),
     h('label', { class: 'small muted' }, 'Order ', sort));
 }
 
+/** The app's icon (as installed), else its first letter on a colour of its own. */
+function appIcon(a) {
+  const letter = () => {
+    const el = h('span', { class: 'app-icon letter', 'aria-hidden': 'true' }, (a.name.match(/[A-Za-z0-9]/)?.[0] || '?').toUpperCase());
+    let hue = 0;
+    for (const c of a.id) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+    el.style.setProperty('--hue', hue);
+    return el;
+  };
+  if (!a.icon) return letter();
+  const img = h('img', { class: 'app-icon', src: `/api/icon?id=${encodeURIComponent(a.id)}`, alt: '', width: 32, height: 32, loading: 'lazy' });
+  img.onerror = () => img.replaceWith(letter());
+  return img;
+}
+
+/** The status marks: ✓ or ✗ per check, what it means on hover or focus. */
+function marks(a) {
+  return h('span', { class: 'marks' }, ...a.checks.map((c) => h('span', {
+    class: `mark ${c.ok ? 'ok' : 'bad'}`, tabindex: '0', role: 'img', 'aria-label': `${c.label}: ${c.detail}`, 'data-tip': `${c.label}\n${c.detail}`,
+  }, c.ok ? '✓' : '✗')));
+}
+
+// region clean up
+
+function dialog(title, body, foot) {
+  $('[data-dialog-title]').textContent = title;
+  $('[data-dialog-body]').replaceChildren(...body);
+  $('[data-dialog-foot]').replaceChildren(...foot);
+  $('[data-dialog]').hidden = false;
+}
+function closeDialog() { $('[data-dialog]').hidden = true; }
+
+/** What the app keeps in its cache folder, part by part, with a box each: the parts better kept start unticked. */
+async function cleanUp(a) {
+  dialog(`Clean up ${a.name}`, [h('p', { class: 'muted' }, 'Measuring…')], []);
+  let c;
+  try {
+    c = await api(`/api/cache?id=${encodeURIComponent(a.id)}`);
+  } catch (e) {
+    dialog(`Clean up ${a.name}`, [h('p', { class: 'warn' }, e.message)], [h('button', { type: 'button', onclick: closeDialog }, 'Close')]);
+    return;
+  }
+  const boxes = [];
+  const rows = c.parts.map((p) => {
+    const box = h('input', { type: 'checkbox', value: p.key, checked: !p.keep && p.key !== 'copy' && p.bytes > 0, disabled: c.running || p.bytes === 0 });
+    boxes.push([box, p]);
+    return h('label', { class: `part${p.keep ? ' keep' : ''}` }, box,
+      h('span', { class: 'grow' }, h('b', {}, p.label), p.keep ? h('span', { class: 'tag warn-tag' }, 'Better kept') : null,
+        h('span', { class: 'muted small part-about' }, p.about)),
+      h('span', { class: 'part-size' }, p.bytes ? size(p.bytes) : '—'));
+  });
+  const go = h('button', { type: 'button', class: 'primary' });
+  const sum = () => {
+    const picked = boxes.filter(([b]) => b.checked);
+    go.textContent = picked.length ? `Clear ${size(picked.reduce((n, [, p]) => n + p.bytes, 0))}` : 'Clear';
+    go.disabled = c.running || !picked.length;
+  };
+  for (const [b] of boxes) b.onchange = sum;
+  sum();
+  go.onclick = async () => {
+    go.disabled = true;
+    go.textContent = 'Clearing…';
+    try {
+      const r = await api('/api/cache/clear', { id: a.id, keys: boxes.filter(([b]) => b.checked).map(([b]) => b.value) });
+      closeDialog();
+      toast(`${a.name}: ${size(r.freed || 0)} cleared.`);
+      state.sizes = null;
+      await load();
+      loadSizes();
+    } catch (e) {
+      toast(e.message, true);
+      sum();
+    }
+  };
+  dialog(`Clean up ${a.name}`, [
+    c.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first, it's using these files.`) : null,
+    h('p', { class: 'muted small' }, `Its cache folder holds ${size(c.bytes)}. What it saved (settings, documents) isn't here and stays.`),
+    h('div', { class: 'parts' }, ...rows)].filter(Boolean),
+    [h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go]);
+}
+
+/** Repair: a fresh copy of the app from its file at the next start; or, with its file gone, xe-market. */
+function repair(a) {
+  const missing = a.fileFound === false;
+  const go = h('button', { type: 'button', class: 'primary' }, missing ? 'Open xe-market' : 'Repair');
+  go.disabled = (!missing && a.running) || (missing && !state.data.market);
+  go.onclick = () => act(go, () => (missing ? api('/api/open-market', {}) : api('/api/repair', { id: a.id })).then((r) => { closeDialog(); return r; }),
+    missing ? `xe-market is opening: install ${a.name} there again.` : `${a.name} unpacks a fresh copy the next time it starts.`);
+  dialog(`Repair ${a.name}`, [
+    missing ? h('p', {}, `${a.name}'s file is missing, so it can't start. Install it again in xe-market: what it saved stays.`)
+      : h('p', {}, `Removes the copy ${a.name} runs from, so its next start unpacks a fresh one from its file. Fixes an app whose files were changed or damaged; what it saved stays.`),
+    !missing && a.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first.`) : null,
+    missing ? null : h('p', { class: 'muted small' }, 'Still not right? Install it again in xe-market: that downloads its file afresh and checks its signature.')].filter(Boolean),
+  [h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go]);
+}
+
+// endregion
+
 /** The Uninstall button, the box that asks first, or why it stays. */
 function uninstallPart(a, card) {
-  if (a.builtin) return h('span', { class: 'tag', title: 'xe-market keeps it up to date' }, 'Comes with phpxe-desktop');
+  if (a.builtin) return h('span', { class: 'tag', title: 'xe-market keeps it up to date; it stays installed' }, 'Comes with phpxe-desktop');
   const btn = h('button', { type: 'button', class: 'danger' }, 'Uninstall…');
   btn.onclick = () => {
     if (card.querySelector('.confirm')) return;
@@ -311,19 +410,39 @@ function apps() {
     return;
   }
   bar.replaceChildren(appsBar(d.apps));
-  // Keep a confirm box that's open across a redraw (sizes arriving while someone reads it).
-  const open = new Set($$('.confirm', box).map((c) => c.closest('[data-app]')?.dataset.app));
+  // Keep what's open across a redraw (sizes arriving while someone reads it).
+  const confirming = new Set($$('.confirm', box).map((c) => c.closest('[data-app]')?.dataset.app));
   box.replaceChildren(...sortApps(d.apps).map((a) => {
-    const card = h('div', { class: `app-needs${a.ok ? '' : ' short'}`, 'data-app': a.id });
-    card.append(...[
-      h('div', { class: 'card-head' },
-        h('h3', {}, a.name, ' ', h('span', { class: 'version' }, a.version), ' ',
-          a.system ? h('span', { class: 'tag' }, 'For everyone') : null, a.kind === 'console' ? h('span', { class: 'tag' }, 'Command') : null),
-        h('span', { class: 'card-actions' }, h('span', { class: a.ok ? 'good-text small' : 'warn small' }, a.ok ? 'Has what it needs' : 'Needs something'), uninstallPart(a, card))),
-      sizeLine(a),
-      a.neededBy.length ? h('p', { class: 'muted small' }, `Needed by ${a.neededBy.join(', ')}`) : null,
-      h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php))].filter(Boolean));
-    if (open.has(a.id)) card.querySelector('.card-actions button.danger')?.click();
+    const open = state.open.has(a.id);
+    const card = h('div', { class: `app-row${a.ok ? '' : ' short'}${open ? ' open' : ''}`, 'data-app': a.id });
+    const s = state.sizes?.apps?.[a.id];
+    const head = h('button', { type: 'button', class: 'app-head', 'aria-expanded': String(open) },
+      appIcon(a),
+      h('span', { class: 'app-name' }, h('b', {}, a.name), h('span', { class: 'version' }, a.version),
+        a.running ? h('span', { class: 'running', title: 'Running now' }, '● running') : null,
+        a.system ? h('span', { class: 'tag' }, 'Everyone') : null, a.kind === 'console' ? h('span', { class: 'tag' }, 'Command') : null),
+      h('span', { class: 'app-size muted' }, s ? size(s.total) : state.sizes?.failed ? '' : '…'),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, open ? '▾' : '▸'));
+    head.onclick = () => {
+      state.open.has(a.id) ? state.open.delete(a.id) : state.open.add(a.id);
+      apps();
+    };
+    card.append(h('div', { class: 'app-line' }, head, marks(a)));
+    if (open) {
+      const detail = h('div', { class: 'app-detail' });
+      const clean = h('button', { type: 'button' }, 'Clean up…');
+      clean.onclick = () => cleanUp(a);
+      const fix = h('button', { type: 'button' }, 'Repair…');
+      fix.onclick = () => repair(a);
+      detail.append(...[
+        sizeLine(a),
+        a.neededBy.length ? h('p', { class: 'muted small' }, `Needed by ${a.neededBy.join(', ')}`) : null,
+        h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php)),
+        h('div', { class: 'detail-actions' }, clean, fix, uninstallPart(a, detail)),
+        h('p', { class: 'muted small mono' }, a.file)].filter(Boolean));
+      card.append(detail);
+      if (confirming.has(a.id)) detail.querySelector('.detail-actions button.danger')?.click();
+    }
     return card;
   }));
 }
@@ -492,9 +611,11 @@ $('[data-fetch]').onsubmit = (e) => {
   act(btn, () => { btn.textContent = 'Downloading…'; return api('/api/runtime/fetch', { version: v }); }, (r) => r.out.split('\n').pop() || `PHP ${v} is kept to bundle.`)
     .finally(() => (btn.textContent = 'Download'));
 };
+$('[data-dialog]').addEventListener('click', (e) => { if (e.target === $('[data-dialog]')) closeDialog(); });
+$('[data-dialog-close]').onclick = closeDialog;
 $('[data-sheet-close]').onclick = () => ($('[data-sheet]').hidden = true);
 $('[data-sheet]').addEventListener('click', (e) => { if (e.target === $('[data-sheet]')) $('[data-sheet]').hidden = true; });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('[data-sheet]').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('[data-sheet]').hidden = true; closeDialog(); } });
 $('[data-sheet-find]').oninput = (e) => {
   const pre = $('[data-sheet-text]');
   const q = e.target.value.trim().toLowerCase();

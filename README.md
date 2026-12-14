@@ -37,13 +37,21 @@ installer puts both on your computer. xe-market updates them but never removes t
   up where you left off) or delete that too; it warns when other apps need it. The app uninstalls itself
   (`<file> --uninstall [--purge]`), and the page says how much room came back. Apps that come with phpxe-desktop
   (xe-market, xe-control, xe-widget) stay; one installed for everyone shows the `sudo` command to copy.
+  Each app is one line: its icon (as installed; else its first letter), name, version, size and status marks (✓/✗ for
+  its file, what it needs, its PHP; hover or focus one for what's missing). A click opens the details and the buttons.
+- **Clean up…** (phpxe-desktop 0.5.23+, `phpxe-desktop cache <id>`): what the app keeps in its cache folder, part by part
+  with sizes and what clearing each means: the unpacked app, the windows' web cache, logs, the things the app lists
+  itself (manifest `cache`: label, about, `keep`), saved page data (sign-ins, settings) and other files. Parts marked
+  better kept, and the unpacked app, start unticked; nothing clears while the app runs.
+- **Repair…**: removes the copy the app runs from, so its next start unpacks a fresh one from its file (what it saved
+  stays). With its file gone, it sends you to xe-market to install it again (which downloads and checks it afresh).
 - **PHP**: the PHPs on this computer (**Make default**, **Look for PHPs**) and the ones kept to bundle into apps you
   build, each with **PHP info** (`php -i`, run as apps run it, with a find box), and **Download a PHP to bundle**
   (`runtime fetch 8.4|8.3`: the static PHPs phpxe-desktop's workflow builds, checked against their .sha256).
 - **Check-up**: `phpxe-desktop doctor`, line by line.
 
 xe-control never edits phpxe-desktop's files itself: everything goes through the `phpxe-desktop` command (`info --json`,
-`settings set|env|reset`, `runtime info|default|detect`, `update`, `doctor`), which checks what it's given again; an
+`settings set|env|reset`, `runtime info|default|detect`, `update`, `doctor`, `cache`), which checks what it's given again; an
 app is uninstalled by its own file. An
 older phpxe-desktop without `info` shows its version and offers the update.
 

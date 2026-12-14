@@ -20,6 +20,12 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   page): the app's own `<file> --uninstall [--purge]` (console: `--phpxe-*`); refused for `BUILTIN` (xe-market's
   `Apps::SYSTEM`), installs for everyone (the sudo command), a missing file, and apps others need (`neededBy`) unless
   `anyway`. xe-control never deletes an app's files itself. The page measures before/after (+ `SharedTotal`) for "freed".
+- **Apps list** = one line per app (`appIcon`, `marks`: `Tool::Checks` = file (only when `info --json` has `fileFound`),
+  needs, php, each with a `detail` for the hover tip), details on a click (`state.open`). Icons = GET /api/icon?id= of
+  the hicolor file `info --json` names (`Tool::IconOk`: only `<…>/icons/hicolor/<size>/apps/<id>.png|svg`; svg with
+  `CSP: sandbox`). **Clean up / Repair** = `Tool::Cache/ClearCache` → `phpxe-desktop cache <id> --json [--clear a,b]`
+  (part keys checked against `PART`; an id of an installed app only); Repair = clearing `copy` (refused with the
+  file missing: xe-market). The dialog = `[data-dialog]` (`dialog()`/`closeDialog()`).
 - **Command versions** = `Tool::Commands($info, $apps)` over `info --json` `commands` (shared + kept beside it, each with
   the apps it serves, as phpxe-desktop's `requires::command_for` picks); `Forget` = `update --forget` (only unused ones offered).
 - **Programs** = `Proc` (argv, never a shell; `Env()` drops PHPXE_* except PHPXE_SETTINGS, and our bundled PHP's

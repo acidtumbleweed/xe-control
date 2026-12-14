@@ -183,10 +183,13 @@ final class Tool
                 $missing = array_values(array_filter((array)($php['missing'] ?? []), 'is_string'));
                 $php['packages'] = Packages::For(empty($php['versionFound']) ? (array)($php['extensions'] ?? []) : $missing, null, $family);
             }
-            $ok = !in_array(false, array_column($needs, 'ok'), true) && (($php['mode'] ?? '') !== 'system' || !empty($php['using']));
+            $fileFound = array_key_exists('fileFound', $a) ? !empty($a['fileFound']) : null;
+            $checks = self::Checks($needs, $php, $fileFound);
+            $ok = !in_array(false, array_column($checks, 'ok'), true);
             $out[] = ['id' => $a['id'], 'name' => (string)($a['name'] ?? '') ?: $a['id'], 'version' => (string)($a['version'] ?? ''),
                 'kind' => (string)($a['kind'] ?? 'window'), 'system' => !empty($a['system']), 'file' => (string)($a['file'] ?? ''),
-                'builtin' => in_array($a['id'], Uninstall::BUILTIN, true), 'needs' => $needs, 'php' => $php, 'ok' => $ok];
+                'builtin' => in_array($a['id'], Uninstall::BUILTIN, true), 'needs' => $needs, 'php' => $php, 'ok' => $ok, 'checks' => $checks,
+                'icon' => is_string($a['icon'] ?? null) && self::IconOk($a['id'], $a['icon']), 'running' => !empty($a['running']), 'fileFound' => $fileFound];
         }
         // Which installed apps need each one (they'd stop working without it).
         foreach ($out as &$app)
@@ -195,6 +198,98 @@ final class Tool
         unset($app);
         usort($out, fn($x, $y) => [$x['ok'], strtolower($x['name'])] <=> [$y['ok'], strtolower($y['name'])]);
         return $out;
+    }
+
+    /**
+     * The status marks on an app's row: each a check that's ok or not, with what it means for hovering (`detail`).
+     * `file` only when the command says (0.5.23+).
+     */
+    public static function Checks(array $needs, array $php, ?bool $fileFound): array
+    {
+        $checks = [];
+        if ($fileFound !== null)
+            $checks[] = ['key' => 'file', 'label' => 'Its file', 'ok' => $fileFound,
+                'detail' => $fileFound ? 'Its file is in place.' : 'Its file is missing: install it again in xe-market.'];
+        $lines = array_map(function ($n) {
+            $what = ($n['command'] ? 'phpxe-desktop' : $n['name']) . ' ' . $n['range'];
+            return $n['ok'] ? "✓ $what ({$n['have']})" : "✗ $what: " . ($n['have'] !== null ? "{$n['have']} is installed" : 'not installed');
+        }, $needs);
+        $needsOk = !in_array(false, array_column($needs, 'ok'), true);
+        $checks[] = ['key' => 'needs', 'label' => 'What it needs', 'ok' => $needsOk,
+            'detail' => ($needsOk ? ($needs ? 'Has what it needs:' : 'Needs nothing besides itself.') : 'Missing something:') . ($lines ? "\n" . implode("\n", $lines) : '')];
+        $mode = $php['mode'] ?? 'unknown';
+        $phpOk = $mode !== 'system' || !empty($php['using']);
+        $detail = match (true) {
+            $mode === 'bundled' => 'Brings its own PHP.',
+            $mode === 'fetched' => !empty($php['using']) ? 'Uses a shared PHP ' . ($php['using']['version'] ?? '') . '.' : 'Downloads its PHP the first time it starts.',
+            $mode === 'system' && $phpOk => 'Uses this computer\'s PHP ' . ($php['using']['version'] ?? '') . '.',
+            $mode === 'system' => 'No PHP here fits: ' . (empty($php['versionFound']) ? 'none has version ' . ($php['version'] ?? '') . '.' : 'missing ' . implode(', ', (array)($php['missing'] ?? [])) . '.'),
+            default => 'Its PHP can\'t be read from its file.',
+        };
+        $checks[] = ['key' => 'php', 'label' => 'PHP', 'ok' => $phpOk, 'detail' => $detail];
+        return $checks;
+    }
+
+    /** An installed app's icon as phpxe-desktop installed it: <...>/icons/hicolor/<size>/apps/<id>.png|svg, nothing else. */
+    public static function IconOk(string $id, string $path): bool
+    {
+        return (bool)preg_match('~/icons/hicolor/[0-9a-z]+(x[0-9]+)?/apps/' . preg_quote($id, '~') . '\.(png|svg)$~', $path)
+            && !str_contains($path, '/../') && is_file($path);
+    }
+
+    /** The icon file of an installed app (from `info --json`, never a path from the page), or null. */
+    public static function Icon(array $info, string $id): ?string
+    {
+        foreach (is_array($info['apps'] ?? null) ? $info['apps'] : [] as $a)
+            if (is_array($a) && ($a['id'] ?? null) === $id && is_string($a['icon'] ?? null) && self::IconOk($id, $a['icon']))
+                return $a['icon'];
+        return null;
+    }
+
+    /** A cache part's key as phpxe-desktop names them (cache.rs). */
+    private const PART = '~^(copy|web|logs|site|other|app:[A-Za-z0-9._/-]{1,200})$~';
+
+    private static function AppId(string $id): string
+    {
+        if (!preg_match('~^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$~', $id))
+            throw new \InvalidArgumentException("\"$id\" isn't an app id.");
+        return $id;
+    }
+
+    /** What an app keeps in its cache folder, part by part (`cache <id> --json`): running, bytes, parts. */
+    public static function Cache(string $id): array
+    {
+        return self::CacheRun([self::AppId($id), '--json']);
+    }
+
+    /** Clears the parts named (`cache <id> --clear a,b`; the command refuses while the app runs). */
+    public static function ClearCache(string $id, array $keys): array
+    {
+        $keys = array_values(array_unique(array_filter($keys, 'is_string')));
+        if (!$keys)
+            throw new \InvalidArgumentException('Pick something to clear.');
+        foreach ($keys as $k)
+            if (!preg_match(self::PART, $k))
+                throw new \InvalidArgumentException("\"$k\" isn't a part of an app's cache.");
+        return self::CacheRun([self::AppId($id), '--json', '--clear', implode(',', $keys)]);
+    }
+
+    private static function CacheRun(array $args): array
+    {
+        $r = Proc::Run([self::Need(), 'cache', ...$args], 300);
+        $data = preg_match('~^\{.*\}\s*$~m', $r['out'], $m) ? json_decode($m[0], true) : null;
+        if ($r['code'] !== 0 || !is_array($data))
+        {
+            if (str_contains($r['out'], 'no command "cache"'))
+                throw new \RuntimeException('Update phpxe-desktop (Overview) to clean up here: 0.5.23 and later can.');
+            throw new \RuntimeException(self::Clean($r['out']) ?: 'phpxe-desktop ended with ' . $r['code'] . '.');
+        }
+        $parts = [];
+        foreach (is_array($data['parts'] ?? null) ? $data['parts'] : [] as $p)
+            if (is_array($p) && is_string($p['key'] ?? null) && preg_match(self::PART, $p['key']))
+                $parts[] = ['key' => $p['key'], 'label' => (string)($p['label'] ?? $p['key']), 'about' => (string)($p['about'] ?? ''),
+                    'bytes' => (int)($p['bytes'] ?? 0), 'keep' => !empty($p['keep'])];
+        return ['running' => !empty($data['running']), 'bytes' => (int)($data['bytes'] ?? 0), 'freed' => isset($data['freed']) ? (int)$data['freed'] : null, 'parts' => $parts];
     }
 
     /**

@@ -7,6 +7,9 @@
  *   POST /api/command/forget {version}   remove a kept version of the command
  *   GET  /api/storage             how much room each installed app takes (file, running copy, cache, data) + shared PHPs
  *   POST /api/uninstall {id, purge, anyway}   the app uninstalls itself (--uninstall [--purge]); says what it freed
+ *   GET  /api/icon?id=            an installed app's icon (the hicolor file its install added)
+ *   GET  /api/cache?id=           what an app keeps in its cache folder, part by part (`cache <id> --json`)
+ *   POST /api/cache/clear {id, keys}   clears those parts (not while it runs); POST /api/repair {id} = its unpacked copy
  *   GET  /api/state[?fresh=1]     phpxe-desktop here (`info --json`) + its newest release + this app's version
  *                                 + installed apps and what they need (`apps`, with fixes) + what can be downloaded
  *   GET  /api/doctor              the check-up's lines
@@ -88,6 +91,24 @@ function installed_apps(): array
     return Tool::Apps(Tool::Info(), null) ?? throw new \RuntimeException('Update phpxe-desktop first: this version doesn\'t list installed apps.');
 }
 
+/** One installed app by id (never anything the page names but an id). */
+function installed_app(string $id): array
+{
+    foreach (installed_apps() as $a)
+        if ($a['id'] === $id)
+            return $a;
+    throw new \InvalidArgumentException('That app isn\'t installed.');
+}
+
+/** Repair: its unpacked copy goes, and the next start unpacks a fresh one from its file (what it saved stays). */
+function repair(string $id): array
+{
+    $app = installed_app($id);
+    if ($app['fileFound'] === false)
+        throw new \RuntimeException("{$app['name']}'s file is missing: install it again in xe-market (what it saved stays).");
+    return Tool::ClearCache($id, ['copy']);
+}
+
 /** Uninstalls one app and says how much room that gave back (its places and any shared PHP swept with it). */
 function uninstall(string $id, bool $purge, bool $anyway): array
 {
@@ -118,6 +139,8 @@ if ($method === 'POST')
             '/api/runtime/detect' => json_out(['ok' => true, 'out' => Tool::Detect()]),
             '/api/command/forget' => json_out(['ok' => true, 'out' => Tool::Forget(str_in($b, 'version'))]),
             '/api/runtime/fetch' => json_out(['ok' => true, 'out' => Tool::Fetch(str_in($b, 'version'))]),
+            '/api/cache/clear' => json_out(['ok' => true] + Tool::ClearCache(installed_app(str_in($b, 'id'))['id'], is_array($b['keys'] ?? null) ? $b['keys'] : [])),
+            '/api/repair' => json_out(['ok' => true] + repair(str_in($b, 'id'))),
             '/api/uninstall' => json_out(['ok' => true] + uninstall(str_in($b, 'id'), !empty($b['purge']), !empty($b['anyway']))),
             '/api/update' => json_out(['ok' => true] + Tool::Update(str_in($b, 'version') ?: null)),
             '/api/open-market' => json_out(($f = market_file()) !== null && Proc::Start($f) ? ['ok' => true] : ['error' => 'xe-market isn\'t installed here.'], $f ? 200 : 422),
@@ -151,6 +174,35 @@ if ($path === '/api/storage')
         json_out(['apps' => $sizes, 'shared' => Storage::Shared(array_column($apps, 'id'))]);
     }
     catch (\RuntimeException $e)
+    {
+        json_out(['error' => $e->getMessage()], 422);
+    }
+}
+
+if ($path === '/api/icon')
+{
+    $file = Tool::Icon(Tool::Info(), (string)($_GET['id'] ?? ''));
+    if ($file === null)
+    {
+        http_response_code(404);
+        exit;
+    }
+    $svg = str_ends_with($file, '.svg');
+    header('Content-Type: ' . ($svg ? 'image/svg+xml' : 'image/png'));
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Security-Policy: sandbox');
+    header('Cache-Control: max-age=600');
+    readfile($file);
+    exit;
+}
+
+if ($path === '/api/cache')
+{
+    try
+    {
+        json_out(Tool::Cache(installed_app((string)($_GET['id'] ?? ''))['id']));
+    }
+    catch (\InvalidArgumentException | \RuntimeException $e)
     {
         json_out(['error' => $e->getMessage()], 422);
     }
