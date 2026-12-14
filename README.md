@@ -31,13 +31,20 @@ installer puts both on your computer. xe-market updates them but never removes t
   (**Get it in xe-market**, which installs them at a version that fits), and for apps that use this computer's PHP the
   PHP they'd get, or why none fits with the distribution's packages to install (`apt`, `dnf`, `pacman`, `zypper`; a
   **Copy** button: xe-control never runs sudo) and **Look for PHPs** afterwards. Overview says which apps need something.
+- **Installed apps, their size, Uninstall** (Apps tab), like a control panel's "Uninstall a program": each app's room
+  on disk (its file, the copy it runs from, cache, what it saved, and the shared PHP it uses, counted once in the total),
+  ordered by what needs something, name or size. **Uninstall…** asks first: keep what it saved (installing it again picks
+  up where you left off) or delete that too; it warns when other apps need it. The app uninstalls itself
+  (`<file> --uninstall [--purge]`), and the page says how much room came back. Apps that come with phpxe-desktop
+  (xe-market, xe-control, xe-widget) stay; one installed for everyone shows the `sudo` command to copy.
 - **PHP**: the PHPs on this computer (**Make default**, **Look for PHPs**) and the ones kept to bundle into apps you
   build, each with **PHP info** (`php -i`, run as apps run it, with a find box), and **Download a PHP to bundle**
   (`runtime fetch 8.4|8.3`: the static PHPs phpxe-desktop's workflow builds, checked against their .sha256).
 - **Check-up**: `phpxe-desktop doctor`, line by line.
 
 xe-control never edits phpxe-desktop's files itself: everything goes through the `phpxe-desktop` command (`info --json`,
-`settings set|env|reset`, `runtime info|default|detect`, `update`, `doctor`), which checks what it's given again. An
+`settings set|env|reset`, `runtime info|default|detect`, `update`, `doctor`), which checks what it's given again; an
+app is uninstalled by its own file. An
 older phpxe-desktop without `info` shows its version and offers the update.
 
 ## Develop
@@ -59,6 +66,7 @@ In a browser, env `XECONTROL_TOOL` names the phpxe-desktop to use, `XECONTROL_CA
 | `public/js/control.js`, `public/app.css` | The page (Overview, App windows, PHP, Check-up, PHP info) |
 | `pages/`, `components/` | phpxe templates (`composer build` → `build/`) |
 | `src/Tool.php` | The phpxe-desktop command: finding it, every call, values checked before it runs |
+| `src/Storage.php`, `src/Uninstall.php` | Room an installed app takes (a copy of xe-market's, read only); uninstalling through the app's own file |
 | `src/Releases.php` | phpxe-desktop's newest release (GitHub's API, cached 6 hours) |
 | `src/Http.php`, `src/Proc.php` | Downloads (https only), programs (argv, clean environment) |
 | `bin/release.sh`, `.github/workflows/release.yml` | Releases: one signed, packed file per architecture on a `v*` tag |

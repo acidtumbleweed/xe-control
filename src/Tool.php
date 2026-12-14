@@ -185,8 +185,14 @@ final class Tool
             }
             $ok = !in_array(false, array_column($needs, 'ok'), true) && (($php['mode'] ?? '') !== 'system' || !empty($php['using']));
             $out[] = ['id' => $a['id'], 'name' => (string)($a['name'] ?? '') ?: $a['id'], 'version' => (string)($a['version'] ?? ''),
-                'kind' => (string)($a['kind'] ?? 'window'), 'system' => !empty($a['system']), 'needs' => $needs, 'php' => $php, 'ok' => $ok];
+                'kind' => (string)($a['kind'] ?? 'window'), 'system' => !empty($a['system']), 'file' => (string)($a['file'] ?? ''),
+                'builtin' => in_array($a['id'], Uninstall::BUILTIN, true), 'needs' => $needs, 'php' => $php, 'ok' => $ok];
         }
+        // Which installed apps need each one (they'd stop working without it).
+        foreach ($out as &$app)
+            $app['neededBy'] = array_values(array_map(fn($o) => $o['name'], array_filter($out,
+                fn($o) => $o['id'] !== $app['id'] && in_array($app['id'], array_column(array_filter($o['needs'], fn($n) => !$n['command']), 'name'), true))));
+        unset($app);
         usort($out, fn($x, $y) => [$x['ok'], strtolower($x['name'])] <=> [$y['ok'], strtolower($y['name'])]);
         return $out;
     }

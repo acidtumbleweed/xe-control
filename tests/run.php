@@ -11,6 +11,8 @@ use XeControl\Http;
 use XeControl\Packages;
 use XeControl\Range;
 use XeControl\Releases;
+use XeControl\Storage;
+use XeControl\Uninstall;
 use XeControl\Tool;
 
 require __DIR__ . '/../vendor/autoload.php';
@@ -201,6 +203,49 @@ test('Apps: what each installed app needs, with what can be done about it; an ol
     ok(Range::Allows('0.5.7', '>=0.5.7') && !Range::Allows('0.5.6', '^0.5.7'), 'ranges as phpxe-desktop reads them');
 });
 
+test('Installed apps: room each takes, who needs whom, and Uninstall through the app itself', function () use ($tmp) {
+    $home = "$tmp/un";
+    @mkdir("$home/bin", 0777, true);
+    // A stand-in app file: logs its arguments, and on --uninstall removes itself like phpxe-desktop's would.
+    $app = "$home/bin/writer";
+    file_put_contents($app, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$home/log") . "\n/bin/rm -rf " . escapeshellarg("$home/cache/com.example.writer/versions") . "\n"
+        . "[ \"\$2\" = --purge ] && /bin/rm -rf " . escapeshellarg("$home/data/com.example.writer") . "\n/bin/rm -f \"\$0\"\necho 'Writer is uninstalled.'\n");
+    chmod($app, 0755);
+    foreach (["cache/com.example.writer/versions/abc/app" => 3000, "cache/com.example.writer/webview" => 500, "data/com.example.writer" => 2000] as $dir => $bytes)
+    {
+        @mkdir("$home/$dir", 0777, true);
+        file_put_contents("$home/$dir/f", str_repeat('x', $bytes));
+    }
+    Storage::$cacheRoot = "$home/cache";
+    Storage::$dataRoot = "$home/data";
+    $info = ['apps' => [
+        ['id' => 'com.example.writer', 'name' => 'Writer', 'version' => '1.0.0', 'file' => $app, 'needs' => [], 'php' => ['mode' => 'bundled']],
+        ['id' => 'com.example.notes', 'name' => 'Notes', 'version' => '1.0.0', 'file' => "$home/bin/notes", 'needs' => [['name' => 'com.example.writer', 'range' => '^1', 'have' => '1.0.0', 'ok' => true]], 'php' => ['mode' => 'bundled']],
+        ['id' => 'com.acidtumbleweed.xemarket', 'name' => 'xe-market', 'version' => '0.2.18', 'file' => "$home/bin/xe-market", 'needs' => [], 'php' => ['mode' => 'bundled']],
+        ['id' => 'com.example.shared', 'name' => 'Shared', 'version' => '1.0.0', 'system' => true, 'kind' => 'console', 'file' => '/opt/phpxe-desktop/shared', 'needs' => [], 'php' => ['mode' => 'bundled']],
+    ]];
+    $apps = array_column(Tool::Apps($info, null), null, 'id');
+    same(['Notes'], $apps['com.example.writer']['neededBy'], 'who needs it');
+    same([], $apps['com.example.notes']['neededBy']);
+    ok($apps['com.acidtumbleweed.xemarket']['builtin'] && !$apps['com.example.writer']['builtin'], 'apps that come with phpxe-desktop are marked');
+    $size = Storage::Of($apps['com.example.writer']);
+    same([filesize($app), 3000, 500, 2000], [$size['file'], $size['unpacked'], $size['cache'], $size['data']], 'its file, the copy it runs from, cache, saved data');
+
+    $list = array_values($apps);
+    throws(fn() => Uninstall::Run($list, 'com.example.nope', false, false), 'isn\'t installed');
+    throws(fn() => Uninstall::Run($list, 'com.acidtumbleweed.xemarket', false, true), 'comes with phpxe-desktop');
+    throws(fn() => Uninstall::Run($list, 'com.example.shared', true, false), 'sudo /opt/phpxe-desktop/shared --phpxe-uninstall --phpxe-purge');
+    throws(fn() => Uninstall::Run($list, 'com.example.writer', false, false), 'Notes needs Writer');
+    throws(fn() => Uninstall::Run($list, 'com.example.notes', false, false), 'file is gone');
+    ok(!is_file("$home/log"), 'nothing ran for any of those');
+    same('Writer is uninstalled.', Uninstall::Run($list, 'com.example.writer', false, true), 'anyway = the person said yes');
+    same("--uninstall\n", file_get_contents("$home/log"), 'the app uninstalls itself, no --purge');
+    clearstatcache();
+    $after = Storage::Of($apps['com.example.writer']);
+    same([0, 0, 2000], [$after['file'], $after['unpacked'], $after['data']], 'what it saved stays');
+    Storage::$cacheRoot = Storage::$dataRoot = null;
+});
+
 test('PHP downloads: only the versions the workflow builds reach the command', function () use ($tmp) {
     $log = "$tmp/fetch.log";
     Tool::$path = stub("$tmp/stub-fetch", $log);
@@ -268,7 +313,14 @@ if ($real !== null && str_contains((string)shell_exec(escapeshellarg($real) . ' 
             ok(str_contains($page, 'control.js'));
             [, $state] = $ask('GET', '/api/state');
             same(true, $state['tool']['installed']);
-            same('0.1.0', $state['control']);
+            same(json_decode(file_get_contents(dirname(__DIR__) . '/phpxe-desktop.json'), true)['version'], $state['control'], 'its own version');
+            [$code, $sizes] = $ask('GET', '/api/storage');
+            same(200, $code);
+            ok(is_array($sizes['apps'] ?? null), 'sizes for the installed apps (none here)');
+            [$code, $r] = $ask('POST', '/api/uninstall', '{"id":"com.example.nope"}', ['X-Xe-Control: 1']);
+            same([422, 'That app isn\'t installed.'], [$code, $r['error']], 'only an installed app, by id');
+            [$code] = $ask('POST', '/api/uninstall', '{"id":"com.example.nope"}');
+            same(403, $code, 'uninstall needs the header too');
             [$code] = $ask('POST', '/api/settings/reset');
             same(403, $code, 'no header');
             [$code] = $ask('POST', '/api/settings/reset', '{}', ['X-Xe-Control: 1', 'Host: evil.example']);

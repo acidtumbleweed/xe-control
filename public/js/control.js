@@ -1,6 +1,7 @@
-// xe-control's page: Overview (phpxe-desktop and its updates), Apps (what installed apps need, and how to get it),
+// xe-control's page: Overview (phpxe-desktop and its updates), Apps (installed apps: room they take, uninstall, what they need),
 // App windows (settings.json), PHP (runtimes, php -i, downloads), Check-up (doctor). Everything shown is built with textContent; release notes are GitHub's text.
 
+const SORT_KEYS = ['needs', 'name', 'size'];
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -48,7 +49,9 @@ async function act(btn, fn, done) {
   }
 }
 
-const state = { data: null, tab: 'overview', checkup: null };
+let savedSort = null;
+try { savedSort = localStorage.getItem('xc-apps-sort'); } catch {}
+const state = { data: null, tab: 'overview', checkup: null, sizes: null, sort: SORT_KEYS.includes(savedSort) ? savedSort : 'needs' };
 
 function size(bytes) {
   return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round((bytes || 0) / 1e3)} KB`;
@@ -159,6 +162,9 @@ function needRow(n, d) {
 /** A system app's PHP: the one it gets, or why none fits and the packages that would fix it. */
 function phpRow(p) {
   if (p.mode === 'bundled') return h('li', {}, h('span', { class: 'muted' }, 'Brings its own PHP.'));
+  if (p.mode === 'fetched') return h('li', {}, p.using
+    ? h('span', { class: 'muted' }, `Uses a shared PHP ${p.using.version} (one on this computer that fits, shared between apps).`)
+    : h('span', { class: 'muted' }, `Downloads PHP ${p.pinned?.php || ''} (${size(p.pinned?.size)}) the first time it starts, and shares it with other apps.`));
   if (p.mode !== 'system') return h('li', {}, h('span', { class: 'muted' }, 'Its PHP can\'t be read from its file.'));
   const want = `PHP ${p.version || 'any version'}${p.extensions?.length ? ` with ${p.extensions.join(', ')}` : ''}`;
   if (p.using) return h('li', {}, h('span', {}, h('code', {}, want), ' ', h('span', { class: 'good-text' }, `✓ ${p.using.version}`), h('span', { class: 'muted small' }, ` (${p.using.source})`)));
@@ -198,6 +204,93 @@ function commands() {
     c.file ? h('p', { class: 'muted small mono' }, c.file) : null)));
 }
 
+// How much room each app takes (GET /api/storage, measured after the page is up: walking folders takes a moment).
+async function loadSizes() {
+  try {
+    state.sizes = await api('/api/storage');
+  } catch {
+    state.sizes = { apps: {}, shared: {}, failed: true };
+  }
+  if (state.data) apps();
+}
+
+const PARTS = [['file', 'its file'], ['unpacked', 'the copy it runs from'], ['cache', 'cache'], ['data', 'what it saved']];
+
+function sizeLine(a) {
+  const s = state.sizes?.apps?.[a.id];
+  if (!s) return h('p', { class: 'muted small app-size' }, state.sizes?.failed ? 'Its size couldn\'t be measured.' : 'Measuring…');
+  const parts = PARTS.filter(([k]) => s[k] > 0).map(([k, label]) => `${label} ${size(s[k])}`);
+  return h('p', { class: 'app-size small' }, h('b', {}, size(s.total)), parts.length ? h('span', { class: 'muted' }, ` · ${parts.join(' · ')}`) : null,
+    s.php ? h('span', { class: 'muted' }, ` · shares a ${size(s.php)} PHP`) : null);
+}
+
+const SORTS = { needs: 'Needs something first', name: 'Name', size: 'Size' };
+function sortApps(list) {
+  const by = state.sort;
+  const total = (a) => state.sizes?.apps?.[a.id]?.total ?? -1;
+  const name = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  return [...list].sort(by === 'size' ? (a, b) => total(b) - total(a) || name(a, b) : by === 'name' ? name : (a, b) => (a.ok - b.ok) || name(a, b));
+}
+
+/** The bar above the list: how many apps, the room they take together, and the order. */
+function appsBar(list) {
+  const sizes = state.sizes?.apps;
+  const all = sizes ? list.reduce((n, a) => n + (sizes[a.id]?.total || 0), 0) : null;
+  const shared = Object.values(state.sizes?.shared || {}).reduce((n, p) => n + p.bytes, 0);
+  const sort = h('select', { 'aria-label': 'Order' }, ...Object.entries(SORTS).map(([k, label]) => h('option', { value: k, selected: k === state.sort }, label)));
+  sort.onchange = () => {
+    state.sort = sort.value;
+    try { localStorage.setItem('xc-apps-sort', sort.value); } catch {}
+    apps();
+  };
+  return h('div', { class: 'bar apps-bar' },
+    h('p', {}, `${list.length} app${list.length === 1 ? '' : 's'} installed`,
+      all !== null ? h('span', { class: 'muted' }, ` · ${size(all)} together${shared ? `, plus ${size(shared)} of shared PHP` : ''}`) : h('span', { class: 'muted' }, ' · measuring…')),
+    h('label', { class: 'small muted' }, 'Order ', sort));
+}
+
+/** The Uninstall button, the box that asks first, or why it stays. */
+function uninstallPart(a, card) {
+  if (a.builtin) return h('span', { class: 'tag', title: 'xe-market keeps it up to date' }, 'Comes with phpxe-desktop');
+  const btn = h('button', { type: 'button', class: 'danger' }, 'Uninstall…');
+  btn.onclick = () => {
+    if (card.querySelector('.confirm')) return;
+    const s = state.sizes?.apps?.[a.id];
+    const kept = s ? s.data + s.cache : 0;
+    const keep = h('input', { type: 'radio', name: `purge-${a.id}`, value: 'keep', checked: true });
+    const purge = h('input', { type: 'radio', name: `purge-${a.id}`, value: 'purge' });
+    const go = h('button', { type: 'button', class: 'primary danger-fill' }, 'Uninstall');
+    const cancel = h('button', { type: 'button' }, 'Cancel');
+    const flags = a.kind === 'console' ? ['--phpxe-uninstall', '--phpxe-purge'] : ['--uninstall', '--purge'];
+    const box = h('div', { class: 'confirm', role: 'group', 'aria-label': `Uninstall ${a.name}` },
+      h('p', {}, h('b', {}, `Uninstall ${a.name}?`), ' It leaves the applications menu, and its file and the copy it runs from are removed.'),
+      a.neededBy.length ? h('p', { class: 'warn small' }, `${a.neededBy.join(', ')} ${a.neededBy.length > 1 ? 'need' : 'needs'} it: ${a.neededBy.length > 1 ? 'they' : 'it'} would stop working.`) : null,
+      h('label', { class: 'choice' }, keep, h('span', {}, 'Keep what it saved', h('span', { class: 'muted small' }, s ? ` (${size(kept)}): installing it again picks up where you left off` : ': installing it again picks up where you left off'))),
+      h('label', { class: 'choice' }, purge, h('span', {}, 'Delete what it saved too', h('span', { class: 'muted small' }, ': its settings and files, for good'))),
+      a.system ? h('div', { class: 'fix' }, h('p', { class: 'small' }, 'It\'s installed for everyone, so it needs an administrator:'), h('pre', { class: 'cmd' }, `sudo ${a.file} ${flags[0]}`)) : null,
+      h('div', { class: 'confirm-buttons' }, a.system ? null : go, a.system ? h('button', { type: 'button', onclick: () => copy(`sudo ${a.file} ${flags[0]}${purge.checked ? ` ${flags[1]}` : ''}`) }, 'Copy') : null, cancel));
+    cancel.onclick = () => box.remove();
+    go.onclick = async () => {
+      go.disabled = cancel.disabled = true;
+      go.textContent = 'Uninstalling…';
+      try {
+        const r = await api('/api/uninstall', { id: a.id, purge: purge.checked, anyway: a.neededBy.length > 0 });
+        toast(`${a.name} is uninstalled${r.freed ? `: ${size(r.freed)} freed` : ''}${r.left && !purge.checked ? ` (${size(r.left)} it saved stays)` : ''}.`);
+        state.sizes = null;
+        await load();
+        loadSizes();
+      } catch (e) {
+        toast(e.message, true);
+        go.disabled = cancel.disabled = false;
+        go.textContent = 'Uninstall';
+      }
+    };
+    card.append(box);
+    go.focus?.();
+  };
+  return btn;
+}
+
 function apps() {
   commands();
   const d = state.data;
@@ -206,20 +299,33 @@ function apps() {
   const short = (d.apps || []).filter((a) => !a.ok).length;
   count.textContent = short ? ` ${short}` : '';
   count.className = short ? 'accent' : '';
+  const bar = $('[data-apps-bar]');
   if (!d.apps) {
+    bar.replaceChildren();
     box.replaceChildren(h('p', { class: 'warn' }, d.tool.installed ? 'Update phpxe-desktop (Overview) to see what apps need here: 0.5.7 and later say.' : 'phpxe-desktop isn\'t installed.'));
     return;
   }
   if (!d.apps.length) {
+    bar.replaceChildren();
     box.replaceChildren(h('p', { class: 'muted' }, 'No apps installed yet: xe-market installs them.'));
     return;
   }
-  box.replaceChildren(...d.apps.map((a) => h('div', { class: `app-needs${a.ok ? '' : ' short'}` },
-    h('div', { class: 'card-head' },
-      h('h3', {}, a.name, ' ', h('span', { class: 'version' }, a.version), ' ',
-        a.system ? h('span', { class: 'tag' }, 'For everyone') : null, a.kind === 'console' ? h('span', { class: 'tag' }, 'Command') : null),
-      h('span', { class: a.ok ? 'good-text small' : 'warn small' }, a.ok ? 'Has what it needs' : 'Needs something')),
-    h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php)))));
+  bar.replaceChildren(appsBar(d.apps));
+  // Keep a confirm box that's open across a redraw (sizes arriving while someone reads it).
+  const open = new Set($$('.confirm', box).map((c) => c.closest('[data-app]')?.dataset.app));
+  box.replaceChildren(...sortApps(d.apps).map((a) => {
+    const card = h('div', { class: `app-needs${a.ok ? '' : ' short'}`, 'data-app': a.id });
+    card.append(...[
+      h('div', { class: 'card-head' },
+        h('h3', {}, a.name, ' ', h('span', { class: 'version' }, a.version), ' ',
+          a.system ? h('span', { class: 'tag' }, 'For everyone') : null, a.kind === 'console' ? h('span', { class: 'tag' }, 'Command') : null),
+        h('span', { class: 'card-actions' }, h('span', { class: a.ok ? 'good-text small' : 'warn small' }, a.ok ? 'Has what it needs' : 'Needs something'), uninstallPart(a, card))),
+      sizeLine(a),
+      a.neededBy.length ? h('p', { class: 'muted small' }, `Needed by ${a.neededBy.join(', ')}`) : null,
+      h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php))].filter(Boolean));
+    if (open.has(a.id)) card.querySelector('.card-actions button.danger')?.click();
+    return card;
+  }));
 }
 
 // endregion
@@ -370,7 +476,7 @@ function tab(name) {
 }
 
 for (const b of $$('[data-tab]')) b.onclick = () => tab(b.dataset.tab);
-$('[data-refresh]').onclick = () => act($('[data-refresh]'), () => load(true));
+$('[data-refresh]').onclick = () => act($('[data-refresh]'), () => load(true).then(loadSizes));
 $('[data-run-checkup]').onclick = checkup;
 $('[data-reset]').onclick = (e) => act(e.target, () => api('/api/settings/reset', {}), 'Back to the defaults.');
 $('[data-detect]').onclick = (e) => act(e.target, () => api('/api/runtime/detect', {}), (r) => r.out.split('\n').pop() || 'Done.');
@@ -396,4 +502,4 @@ $('[data-sheet-find]').oninput = (e) => {
   pre.textContent = q ? full.split('\n').filter((l) => l.toLowerCase().includes(q)).join('\n') || 'Nothing matches.' : full;
 };
 
-load();
+load().then(loadSizes);

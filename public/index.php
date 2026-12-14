@@ -5,6 +5,8 @@
  *
  *   GET  /                        the page (Overview, App windows, PHP, Check-up; drawn by js/control.js)
  *   POST /api/command/forget {version}   remove a kept version of the command
+ *   GET  /api/storage             how much room each installed app takes (file, running copy, cache, data) + shared PHPs
+ *   POST /api/uninstall {id, purge, anyway}   the app uninstalls itself (--uninstall [--purge]); says what it freed
  *   GET  /api/state[?fresh=1]     phpxe-desktop here (`info --json`) + its newest release + this app's version
  *                                 + installed apps and what they need (`apps`, with fixes) + what can be downloaded
  *   GET  /api/doctor              the check-up's lines
@@ -23,6 +25,8 @@ use Acidtumbleweed\Phpxe\Assembly\Pipeline\Import\PhpImporter;
 use Phpxe\Desktop\Desktop;
 use XeControl\Proc;
 use XeControl\Releases;
+use XeControl\Storage;
+use XeControl\Uninstall;
 use XeControl\Tool;
 
 // php -S with this file as its router: files in public/ as they are.
@@ -78,6 +82,24 @@ function market_file(): ?string
     return null;
 }
 
+/** The installed apps as `info --json` says now (never a list the page sent). */
+function installed_apps(): array
+{
+    return Tool::Apps(Tool::Info(), null) ?? throw new \RuntimeException('Update phpxe-desktop first: this version doesn\'t list installed apps.');
+}
+
+/** Uninstalls one app and says how much room that gave back (its places and any shared PHP swept with it). */
+function uninstall(string $id, bool $purge, bool $anyway): array
+{
+    $apps = installed_apps();
+    $app = current(array_filter($apps, fn($a) => $a['id'] === $id)) ?: ['id' => $id, 'file' => ''];
+    $before = Storage::Of($app)['total'] + Storage::SharedTotal();
+    $out = Uninstall::Run($apps, $id, $purge, $anyway);
+    clearstatcache();
+    $left = Storage::Of($app);
+    return ['out' => $out, 'freed' => max(0, $before - $left['total'] - Storage::SharedTotal()), 'left' => $left['total']];
+}
+
 if ($method === 'POST')
 {
     $host = preg_replace('~:\d+$~', '', strtolower($_SERVER['HTTP_HOST'] ?? ''));
@@ -96,6 +118,7 @@ if ($method === 'POST')
             '/api/runtime/detect' => json_out(['ok' => true, 'out' => Tool::Detect()]),
             '/api/command/forget' => json_out(['ok' => true, 'out' => Tool::Forget(str_in($b, 'version'))]),
             '/api/runtime/fetch' => json_out(['ok' => true, 'out' => Tool::Fetch(str_in($b, 'version'))]),
+            '/api/uninstall' => json_out(['ok' => true] + uninstall(str_in($b, 'id'), !empty($b['purge']), !empty($b['anyway']))),
             '/api/update' => json_out(['ok' => true] + Tool::Update(str_in($b, 'version') ?: null)),
             '/api/open-market' => json_out(($f = market_file()) !== null && Proc::Start($f) ? ['ok' => true] : ['error' => 'xe-market isn\'t installed here.'], $f ? 200 : 422),
             default => json_out(['error' => 'Not found'], 404),
@@ -115,6 +138,22 @@ if ($path === '/api/state')
     $apps = Tool::Apps($info, !empty($latest['version']) ? ltrim((string)$latest['version'], 'v') : null);
     json_out(['tool' => $info, 'latest' => $latest, 'update' => $update, 'control' => own_version(), 'market' => market_file() !== null,
         'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE]);
+}
+
+if ($path === '/api/storage')
+{
+    try
+    {
+        $apps = installed_apps();
+        $sizes = [];
+        foreach ($apps as $a)
+            $sizes[$a['id']] = Storage::Of($a);
+        json_out(['apps' => $sizes, 'shared' => Storage::Shared(array_column($apps, 'id'))]);
+    }
+    catch (\RuntimeException $e)
+    {
+        json_out(['error' => $e->getMessage()], 422);
+    }
 }
 
 if ($path === '/api/doctor')

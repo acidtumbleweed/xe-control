@@ -15,6 +15,11 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   (update | market | null), for a system app whose PHP doesn't fit `Packages::For` (distro family from os-release;
   only `[a-z0-9_]` extension names reach the command text, which is only shown/copied, never run). `Range` = a copy of
   xe-market's (phpxe-desktop's version.rs rules). `Tool::FETCHABLE` = the versions the Static PHP workflow builds.
+- **Installed apps: room + Uninstall** = GET /api/storage (`Storage`, a read-only copy of xe-market's: keep them alike)
+  + POST /api/uninstall {id, purge, anyway} → `Uninstall::Run` over a fresh `Tool::Apps` (an id, never a path from the
+  page): the app's own `<file> --uninstall [--purge]` (console: `--phpxe-*`); refused for `BUILTIN` (xe-market's
+  `Apps::SYSTEM`), installs for everyone (the sudo command), a missing file, and apps others need (`neededBy`) unless
+  `anyway`. xe-control never deletes an app's files itself. The page measures before/after (+ `SharedTotal`) for "freed".
 - **Command versions** = `Tool::Commands($info, $apps)` over `info --json` `commands` (shared + kept beside it, each with
   the apps it serves, as phpxe-desktop's `requires::command_for` picks); `Forget` = `update --forget` (only unused ones offered).
 - **Programs** = `Proc` (argv, never a shell; `Env()` drops PHPXE_* except PHPXE_SETTINGS, and our bundled PHP's
