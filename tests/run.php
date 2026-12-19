@@ -301,6 +301,33 @@ test('Clean up: the parts phpxe-desktop names, cleared through it; nothing odd r
     Tool::$path = null;
 });
 
+test('Stop: through phpxe-desktop stop (asked, then ended; --force), never xe-control itself', function () use ($tmp) {
+    $log = "$tmp/stop.log";
+    @mkdir("$tmp/sstub", 0777, true);
+    $file = "$tmp/sstub/phpxe-desktop";
+    $json = json_encode(['id' => 'com.example.notes', 'found' => [4242, 'x'], 'asked' => [4242], 'terminated' => [], 'killed' => [], 'left' => [], 'running' => false]);
+    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\necho 'a warning on stderr'\necho " . escapeshellarg($json) . "\n");
+    chmod($file, 0755);
+    Tool::$path = $file;
+    $r = Tool::Stop('com.example.notes');
+    same([false, [4242], [4242], []], [$r['running'], $r['found'], $r['asked'], $r['left']], 'what phpxe-desktop said, pids only');
+    Tool::Stop('com.example.notes', true);
+    same(['stop com.example.notes --json', 'stop com.example.notes --json --force'], file($log, FILE_IGNORE_NEW_LINES));
+    throws(fn() => Tool::Stop('../etc'), 'isn\'t an app id');
+    putenv('PHPXE_APP_ID=com.example.notes');
+    try
+    {
+        throws(fn() => Tool::Stop('com.example.notes'), 'xe-control itself');
+    }
+    finally
+    {
+        putenv('PHPXE_APP_ID');
+    }
+    file_put_contents($file, "#!/bin/sh\necho 'Error: there'\"'\"'s no command \"stop\"'\nexit 1\n");
+    throws(fn() => Tool::Stop('com.example.notes'), 'Update phpxe-desktop');
+    Tool::$path = null;
+});
+
 test('PHP downloads: only the versions the workflow builds reach the command', function () use ($tmp) {
     $log = "$tmp/fetch.log";
     Tool::$path = stub("$tmp/stub-fetch", $log);

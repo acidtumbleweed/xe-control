@@ -274,6 +274,28 @@ final class Tool
         return self::CacheRun([self::AppId($id), '--json', '--clear', implode(',', $keys)]);
     }
 
+    /**
+     * Ends a running app (`stop <id> --json`: each of its processes is asked to quit through its control socket, then
+     * ended; $force kills one that won't stop). Never this app itself: closing its window is the way. Returns the pids
+     * found/asked/terminated/killed/left and whether it's still running.
+     */
+    public static function Stop(string $id, bool $force = false): array
+    {
+        $id = self::AppId($id);
+        if ($id === (string)getenv('PHPXE_APP_ID'))
+            throw new \InvalidArgumentException('That\'s xe-control itself: close this window instead.');
+        $r = Proc::Run([self::Need(), 'stop', $id, '--json', ...($force ? ['--force'] : [])], 60);
+        $data = preg_match('~^\{.*\}\s*$~m', $r['out'], $m) ? json_decode($m[0], true) : null;
+        if ($r['code'] !== 0 || !is_array($data))
+        {
+            if (str_contains($r['out'], 'no command "stop"'))
+                throw new \RuntimeException('Update phpxe-desktop (Overview) to stop apps from here: its newest release can.');
+            throw new \RuntimeException(self::Clean($r['out']) ?: 'phpxe-desktop ended with ' . $r['code'] . '.');
+        }
+        $pids = fn(string $k) => array_values(array_filter(is_array($data[$k] ?? null) ? $data[$k] : [], 'is_int'));
+        return ['running' => !empty($data['running']), 'found' => $pids('found'), 'asked' => $pids('asked'), 'terminated' => $pids('terminated'), 'killed' => $pids('killed'), 'left' => $pids('left')];
+    }
+
     private static function CacheRun(array $args): array
     {
         $r = Proc::Run([self::Need(), 'cache', ...$args], 300);

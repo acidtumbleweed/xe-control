@@ -25,7 +25,11 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   the hicolor file `info --json` names (`Tool::IconOk`: only `<…>/icons/hicolor/<size>/apps/<id>.png|svg`; svg with
   `CSP: sandbox`). **Clean up / Repair** = `Tool::Cache/ClearCache` → `phpxe-desktop cache <id> --json [--clear a,b]`
   (part keys checked against `PART`; an id of an installed app only); Repair = clearing `copy` (refused with the
-  file missing: xe-market). The dialog = `[data-dialog]` (`dialog()`/`closeDialog()`).
+  file missing: xe-market). The dialog = `[data-dialog]` (`dialog()`/`closeDialog()`). **Stop** = POST /api/stop
+  {id, force} → `Tool::Stop` → `phpxe-desktop stop <id> --json [--force]` (asked through its control socket, then
+  SIGTERM, force = SIGKILL; refused for `PHPXE_APP_ID`, xe-control itself; an older command = "update" message);
+  `stopButton()` in the details, the Clean up/Repair warnings (reopened with `fresh(a)` after) and the uninstall box;
+  `running` comes from `info --json` (phpxe-desktop's `.running` marks: tray apps count as running).
 - **Command versions** = `Tool::Commands($info, $apps)` over `info --json` `commands` (shared + kept beside it, each with
   the apps it serves, as phpxe-desktop's `requires::command_for` picks); `Forget` = `update --forget` (only unused ones offered).
 - **Programs** = `Proc` (argv, never a shell; `Env()` drops PHPXE_* except PHPXE_SETTINGS, and our bundled PHP's

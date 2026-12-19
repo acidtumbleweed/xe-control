@@ -10,6 +10,7 @@
  *   GET  /api/icon?id=            an installed app's icon (the hicolor file its install added)
  *   GET  /api/cache?id=           what an app keeps in its cache folder, part by part (`cache <id> --json`)
  *   POST /api/cache/clear {id, keys}   clears those parts (not while it runs); POST /api/repair {id} = its unpacked copy
+ *   POST /api/stop {id, force}    ends a running app (`stop <id> --json [--force]`); never xe-control itself
  *   GET  /api/state[?fresh=1]     phpxe-desktop here (`info --json`) + its newest release + this app's version
  *                                 + installed apps and what they need (`apps`, with fixes) + what can be downloaded
  *   GET  /api/doctor              the check-up's lines
@@ -141,6 +142,7 @@ if ($method === 'POST')
             '/api/runtime/fetch' => json_out(['ok' => true, 'out' => Tool::Fetch(str_in($b, 'version'))]),
             '/api/cache/clear' => json_out(['ok' => true] + Tool::ClearCache(installed_app(str_in($b, 'id'))['id'], is_array($b['keys'] ?? null) ? $b['keys'] : [])),
             '/api/repair' => json_out(['ok' => true] + repair(str_in($b, 'id'))),
+            '/api/stop' => json_out(['ok' => true] + Tool::Stop(installed_app(str_in($b, 'id'))['id'], !empty($b['force']))),
             '/api/uninstall' => json_out(['ok' => true] + uninstall(str_in($b, 'id'), !empty($b['purge']), !empty($b['anyway']))),
             '/api/update' => json_out(['ok' => true] + Tool::Update(str_in($b, 'version') ?: null)),
             '/api/open-market' => json_out(($f = market_file()) !== null && Proc::Start($f) ? ['ok' => true] : ['error' => 'xe-market isn\'t installed here.'], $f ? 200 : 422),
@@ -160,7 +162,7 @@ if ($path === '/api/state')
     $update = !empty($info['version']) && !empty($latest['version']) && Releases::Compare($latest['version'], $info['version']) > 0;
     $apps = Tool::Apps($info, !empty($latest['version']) ? ltrim((string)$latest['version'], 'v') : null);
     json_out(['tool' => $info, 'latest' => $latest, 'update' => $update, 'control' => own_version(), 'market' => market_file() !== null,
-        'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE]);
+        'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE, 'self' => Desktop::Id() ?: null]);
 }
 
 if ($path === '/api/storage')

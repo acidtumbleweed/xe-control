@@ -325,7 +325,7 @@ async function cleanUp(a) {
     }
   };
   dialog(`Clean up ${a.name}`, [
-    c.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first, it's using these files.`) : null,
+    c.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first, it's using these files.`, ' ', stopButton(a, () => cleanUp(fresh(a)), true)) : null,
     h('p', { class: 'muted small' }, `Its cache folder holds ${size(c.bytes)}. What it saved (settings, documents) isn't here and stays.`),
     h('div', { class: 'parts' }, ...rows)].filter(Boolean),
     [h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go]);
@@ -341,12 +341,50 @@ function repair(a) {
   dialog(`Repair ${a.name}`, [
     missing ? h('p', {}, `${a.name}'s file is missing, so it can't start. Install it again in xe-market: what it saved stays.`)
       : h('p', {}, `Removes the copy ${a.name} runs from, so its next start unpacks a fresh one from its file. Fixes an app whose files were changed or damaged; what it saved stays.`),
-    !missing && a.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first.`) : null,
+    !missing && a.running ? h('p', { class: 'warn' }, `${a.name} is running: close it first.`, ' ', stopButton(a, () => repair(fresh(a)))) : null,
     missing ? null : h('p', { class: 'muted small' }, 'Still not right? Install it again in xe-market: that downloads its file afresh and checks its signature.')].filter(Boolean),
   [h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go]);
 }
 
 // endregion
+
+/** The app as the last load saw it (a dialog opened before a change). */
+function fresh(a) {
+  return (state.data.apps || []).find((x) => x.id === a.id) || a;
+}
+
+/**
+ * Stop: the app is asked to quit (its windows, or in the tray, where xe-agent and xe-widget keep running after their
+ * window closes), ended if it doesn't; when it's still there the button offers Force stop. Never xe-control itself.
+ */
+function stopButton(a, after = null, running = a.running) {
+  if (!running || a.id === state.data.self) return null;
+  const btn = h('button', { type: 'button', class: 'stop' }, 'Stop');
+  btn.onclick = () => stopApp(a, btn, after);
+  return btn;
+}
+
+async function stopApp(a, btn, after, force = false) {
+  btn.disabled = true;
+  btn.textContent = force ? 'Forcing…' : 'Stopping…';
+  try {
+    const r = await api('/api/stop', { id: a.id, force });
+    if (r.running) {
+      toast(`${a.name} is still running.`, true);
+      btn.disabled = false;
+      btn.textContent = 'Force stop';
+      btn.onclick = () => stopApp(a, btn, after, true);
+      return;
+    }
+    toast(r.found.length ? `${a.name} stopped.` : `${a.name} wasn't running.`);
+    await load();
+    if (after) after();
+  } catch (e) {
+    toast(e.message, true);
+    btn.disabled = false;
+    btn.textContent = force ? 'Force stop' : 'Stop';
+  }
+}
 
 /** The Uninstall button, the box that asks first, or why it stays. */
 function uninstallPart(a, card) {
@@ -364,6 +402,7 @@ function uninstallPart(a, card) {
     const box = h('div', { class: 'confirm', role: 'group', 'aria-label': `Uninstall ${a.name}` },
       h('p', {}, h('b', {}, `Uninstall ${a.name}?`), ' It leaves the applications menu, and its file and the copy it runs from are removed.'),
       a.neededBy.length ? h('p', { class: 'warn small' }, `${a.neededBy.join(', ')} ${a.neededBy.length > 1 ? 'need' : 'needs'} it: ${a.neededBy.length > 1 ? 'they' : 'it'} would stop working.`) : null,
+      a.running ? h('p', { class: 'warn small' }, `${a.name} is running: stop it first.`, ' ', stopButton(a)) : null,
       h('label', { class: 'choice' }, keep, h('span', {}, 'Keep what it saved', h('span', { class: 'muted small' }, s ? ` (${size(kept)}): installing it again picks up where you left off` : ': installing it again picks up where you left off'))),
       h('label', { class: 'choice' }, purge, h('span', {}, 'Delete what it saved too', h('span', { class: 'muted small' }, ': its settings and files, for good'))),
       a.system ? h('div', { class: 'fix' }, h('p', { class: 'small' }, 'It\'s installed for everyone, so it needs an administrator:'), h('pre', { class: 'cmd' }, `sudo ${a.file} ${flags[0]}`)) : null,
@@ -438,7 +477,7 @@ function apps() {
         sizeLine(a),
         a.neededBy.length ? h('p', { class: 'muted small' }, `Needed by ${a.neededBy.join(', ')}`) : null,
         h('ul', { class: 'needs' }, ...a.needs.map((n) => needRow(n, d)), phpRow(a.php)),
-        h('div', { class: 'detail-actions' }, clean, fix, uninstallPart(a, detail)),
+        h('div', { class: 'detail-actions' }, stopButton(a), clean, fix, uninstallPart(a, detail)),
         h('p', { class: 'muted small mono' }, a.file)].filter(Boolean));
       card.append(detail);
       if (confirming.has(a.id)) detail.querySelector('.detail-actions button.danger')?.click();

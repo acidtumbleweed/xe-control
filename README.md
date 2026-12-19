@@ -39,6 +39,10 @@ installer puts both on your computer. xe-market updates them but never removes t
   (xe-market, xe-control, xe-widget) stay; one installed for everyone shows the `sudo` command to copy.
   Each app is one line: its icon (as installed; else its first letter), name, version, size and status marks (✓/✗ for
   its file, what it needs, its PHP; hover or focus one for what's missing). A click opens the details and the buttons.
+- **Stop** (in a running app's details, and where Clean up, Repair and Uninstall say an app is running): the app is
+  asked to quit, the way its tray menu's Quit does, and ended if it doesn't answer; **Force stop** kills one that
+  still won't go. Apps that keep running in the tray after their window closes (xe-agent, xe-widget) are still
+  running until stopped. Through `phpxe-desktop stop <id>` (its newest release); xe-control never stops itself.
 - **Clean up…** (phpxe-desktop 0.5.23+, `phpxe-desktop cache <id>`): what the app keeps in its cache folder, part by part
   with sizes and what clearing each means: the unpacked app, the windows' web cache, logs, the things the app lists
   itself (manifest `cache`: label, about, `keep`), saved page data (sign-ins, settings) and other files. Parts marked
