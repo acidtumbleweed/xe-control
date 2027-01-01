@@ -14,6 +14,8 @@ use XeControl\Releases;
 use XeControl\Storage;
 use XeControl\Uninstall;
 use XeControl\Tool;
+use XeControl\Proc;
+use Phpxe\Desktop\Places;
 
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -22,9 +24,38 @@ $tmp = sys_get_temp_dir() . '/xe-control-tests-' . getmypid();
 putenv("HOME=$tmp/home");
 putenv("XDG_CONFIG_HOME=$tmp/home/.config");
 putenv("PHPXE_SETTINGS=$tmp/settings.json");
+// On Windows the library reads the profile folders, not HOME/XDG_*: those under $tmp too, and never this computer's.
+if (Places::IsWindows())
+    foreach (['USERPROFILE' => "$tmp/home", 'APPDATA' => "$tmp/home/AppData/Roaming", 'LOCALAPPDATA' => "$tmp/home/AppData/Local", 'ProgramData' => "$tmp/ProgramData", 'ProgramFiles' => "$tmp/Program Files"] as $k => $v)
+        putenv("$k=$v");
+if (!str_starts_with(Places::ToolConfig(), $tmp) || !str_starts_with(Places::AppsDir(), $tmp))
+{
+    fwrite(STDERR, 'The tests would touch this computer\'s own phpxe-desktop folders (' . Places::ToolConfig() . "): stopping.\n");
+    exit(2);
+}
+// Windows can't start a shell script as a program: the stand-in programs answer from PHP there (fake()). Set
+// XECONTROL_TEST_EMULATE=1 to run that way on Linux too.
+$emulate = Places::IsWindows() || getenv('XECONTROL_TEST_EMULATE') === '1';
+$fakes = [];
+if ($emulate)
+    Proc::$runner = function (array $argv) use (&$fakes) {
+        if (isset($fakes[$argv[0]]))
+            return ($fakes[$argv[0]])(array_slice($argv, 1));
+        $runner = Proc::$runner;
+        Proc::$runner = null;
+        try
+        {
+            return Proc::Run($argv);
+        }
+        finally
+        {
+            Proc::$runner = $runner;
+        }
+    };
 
 $passed = 0;
 $failed = 0;
+$skipped = 0;
 function test(string $name, callable $fn): void
 {
     global $passed, $failed;
@@ -65,17 +96,93 @@ function throws(callable $fn, string $contains): void
     throw new \RuntimeException("didn't throw (wanted \"$contains\")");
 }
 
+/** A test that needs a POSIX shell or Linux's layout: run on Linux, noted and left out on Windows. */
+function linux_test(string $name, callable $fn): void
+{
+    global $skipped;
+    if (Places::IsWindows())
+    {
+        $skipped++;
+        echo "- $name (Linux only)\n";
+        return;
+    }
+    test($name, $fn);
+}
+
+/** Removes a folder and everything in it. */
+function rm_rf(string $path): void
+{
+    if (is_link($path) || is_file($path))
+    {
+        @unlink($path);
+        return;
+    }
+    if (!is_dir($path))
+        return;
+    foreach (scandir($path) ?: [] as $n)
+        if ($n !== '.' && $n !== '..')
+            rm_rf("$path/$n");
+    @rmdir($path);
+}
+
+/**
+ * A stand-in program at $file: the shell script $script, or, where a script can't be started as a program (Windows,
+ * or emulating it), an empty file whose runs Proc::$runner answers with $emulation(fn(array $args): ['code', 'out']).
+ */
+function fake(string $file, string $script, Closure $emulation): string
+{
+    global $emulate, $fakes;
+    @mkdir(dirname($file), 0777, true);
+    if ($emulate)
+    {
+        file_put_contents($file, '');
+        $fakes[$file] = $emulation;
+        return $file;
+    }
+    file_put_contents($file, $script);
+    chmod($file, 0755);
+    return $file;
+}
+
+/** Appends a run's arguments to $log, as the shell scripts' `printf '%s\n' "$*"` does. */
+function logged(string $log, array $args): void
+{
+    file_put_contents($log, implode(' ', $args) . "\n", FILE_APPEND);
+}
+
 /** A stand-in phpxe-desktop: writes its arguments to $log, answers like an old version without `info`. */
 function stub(string $dir, string $log, int $code = 0, string $say = ''): string
 {
-    @mkdir($dir, 0777, true);
-    $file = "$dir/phpxe-desktop";
-    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\n"
+    $script = "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\n"
         . "case \"\$1\" in version) echo 'phpxe-desktop 0.4.9 (x86_64-linux-gnu)'; exit 0;; info) echo 'Error: unknown command'; exit 2;;\n"
         . "doctor) printf 'phpxe-desktop 0.4.9\\nok WebKitGTK 4.1\\n!! a display\\n   runtime config x\\n'; exit 0;; esac\n"
-        . ($say !== '' ? 'echo ' . escapeshellarg($say) . "\n" : '') . "exit $code\n");
-    chmod($file, 0755);
-    return $file;
+        . ($say !== '' ? 'echo ' . escapeshellarg($say) . "\n" : '') . "exit $code\n";
+    return fake("$dir/" . Places::Exe('phpxe-desktop'), $script, function (array $args) use ($log, $code, $say) {
+        logged($log, $args);
+        return match ($args[0] ?? '') {
+            'version' => ['code' => 0, 'out' => "phpxe-desktop 0.4.9 (x86_64-linux-gnu)\n"],
+            'info' => ['code' => 2, 'out' => "Error: unknown command\n"],
+            'doctor' => ['code' => 0, 'out' => "phpxe-desktop 0.4.9\nok WebKitGTK 4.1\n!! a display\n   runtime config x\n"],
+            default => ['code' => $code, 'out' => $say === '' ? '' : "$say\n"],
+        };
+    });
+}
+
+/** A stand-in that logs its arguments and prints $out (the first line a warning, then JSON, as phpxe-desktop does). */
+function stub_saying(string $file, string $log, string $json): string
+{
+    $script = "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\necho 'a warning on stderr'\necho " . escapeshellarg($json) . "\n";
+    return fake($file, $script, function (array $args) use ($log, $json) {
+        logged($log, $args);
+        return ['code' => 0, 'out' => "a warning on stderr\n$json\n"];
+    });
+}
+
+/** A stand-in older phpxe-desktop without the command $command. */
+function stub_without(string $file, string $command): string
+{
+    return fake($file, "#!/bin/sh\necho 'Error: there'\"'\"'s no command \"$command\"'\nexit 1\n",
+        fn(array $args) => ['code' => 1, 'out' => "Error: there's no command \"$command\"\n"]);
 }
 
 test('Releases: GitHub\'s answer is read (tag, date, notes, only its own page); versions compare', function () use ($tmp) {
@@ -144,7 +251,7 @@ test('The command: arguments as asked, wrong values refused before it runs, an o
 
     Tool::$path = stub("$tmp/stub2", "$tmp/stub2.log", 3, 'Error: no such runtime');
     throws(fn() => Tool::MakeDefault('nope'), 'no such runtime');
-    Tool::$path = "$tmp/none/phpxe-desktop";
+    Tool::$path = "$tmp/none/" . Places::Exe('phpxe-desktop');
     Tool::$path = null;
     putenv('PATH=/nonexistent');
     same(['installed' => false], Tool::Info());
@@ -207,10 +314,17 @@ test('Installed apps: room each takes, who needs whom, and Uninstall through the
     $home = "$tmp/un";
     @mkdir("$home/bin", 0777, true);
     // A stand-in app file: logs its arguments, and on --uninstall removes itself like phpxe-desktop's would.
-    $app = "$home/bin/writer";
-    file_put_contents($app, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$home/log") . "\n/bin/rm -rf " . escapeshellarg("$home/cache/com.example.writer/versions") . "\n"
-        . "[ \"\$2\" = --purge ] && /bin/rm -rf " . escapeshellarg("$home/data/com.example.writer") . "\n/bin/rm -f \"\$0\"\necho 'Writer is uninstalled.'\n");
-    chmod($app, 0755);
+    $app = "$home/bin/" . Places::Exe('writer');
+    fake($app, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("$home/log") . "\n/bin/rm -rf " . escapeshellarg("$home/cache/com.example.writer/versions") . "\n"
+        . "[ \"\$2\" = --purge ] && /bin/rm -rf " . escapeshellarg("$home/data/com.example.writer") . "\n/bin/rm -f \"\$0\"\necho 'Writer is uninstalled.'\n",
+        function (array $args) use ($home, $app) {
+            logged("$home/log", $args);
+            rm_rf("$home/cache/com.example.writer/versions");
+            if (($args[1] ?? '') === '--purge')
+                rm_rf("$home/data/com.example.writer");
+            @unlink($app);
+            return ['code' => 0, 'out' => "Writer is uninstalled.\n"];
+        });
     foreach (["cache/com.example.writer/versions/abc/app" => 3000, "cache/com.example.writer/webview" => 500, "data/com.example.writer" => 2000] as $dir => $bytes)
     {
         @mkdir("$home/$dir", 0777, true);
@@ -278,15 +392,14 @@ test('Apps list: status marks with what\'s missing, icons only where phpxe-deskt
 test('Clean up: the parts phpxe-desktop names, cleared through it; nothing odd reaches it', function () use ($tmp) {
     $log = "$tmp/cache.log";
     @mkdir("$tmp/cstub", 0777, true);
-    $file = "$tmp/cstub/phpxe-desktop";
+    $file = "$tmp/cstub/" . Places::Exe('phpxe-desktop');
     $json = json_encode(['id' => 'com.example.notes', 'running' => false, 'bytes' => 30, 'freed' => null, 'parts' => [
         ['key' => 'copy', 'label' => 'Unpacked app', 'about' => 'x', 'bytes' => 10, 'keep' => false],
         ['key' => 'app:thumbs', 'label' => 'Thumbnails', 'about' => 'y', 'bytes' => 15, 'keep' => false],
         ['key' => 'site', 'label' => 'Saved page data', 'about' => 'z', 'bytes' => 5, 'keep' => true],
         ['key' => '../etc', 'label' => 'bad', 'bytes' => 1],
     ]]);
-    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\necho 'a warning on stderr'\necho " . escapeshellarg($json) . "\n");
-    chmod($file, 0755);
+    stub_saying($file, $log, $json);
     Tool::$path = $file;
     $c = Tool::Cache('com.example.notes');
     same(['copy', 'app:thumbs', 'site'], array_column($c['parts'], 'key'), 'only parts with a key phpxe-desktop could name');
@@ -296,7 +409,7 @@ test('Clean up: the parts phpxe-desktop names, cleared through it; nothing odd r
     throws(fn() => Tool::ClearCache('com.example.notes', []), 'Pick something');
     throws(fn() => Tool::Cache('../etc'), 'isn\'t an app id');
     same(['cache com.example.notes --json', 'cache com.example.notes --json --clear copy,app:thumbs'], file($log, FILE_IGNORE_NEW_LINES));
-    file_put_contents($file, "#!/bin/sh\necho 'Error: there'\"'\"'s no command \"cache\"'\nexit 1\n");
+    stub_without($file, 'cache');
     throws(fn() => Tool::Cache('com.example.notes'), 'Update phpxe-desktop');
     Tool::$path = null;
 });
@@ -304,10 +417,9 @@ test('Clean up: the parts phpxe-desktop names, cleared through it; nothing odd r
 test('Stop: through phpxe-desktop stop (asked, then ended; --force), never xe-control itself', function () use ($tmp) {
     $log = "$tmp/stop.log";
     @mkdir("$tmp/sstub", 0777, true);
-    $file = "$tmp/sstub/phpxe-desktop";
+    $file = "$tmp/sstub/" . Places::Exe('phpxe-desktop');
     $json = json_encode(['id' => 'com.example.notes', 'found' => [4242, 'x'], 'asked' => [4242], 'terminated' => [], 'killed' => [], 'left' => [], 'running' => false]);
-    file_put_contents($file, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg($log) . "\necho 'a warning on stderr'\necho " . escapeshellarg($json) . "\n");
-    chmod($file, 0755);
+    stub_saying($file, $log, $json);
     Tool::$path = $file;
     $r = Tool::Stop('com.example.notes');
     same([false, [4242], [4242], []], [$r['running'], $r['found'], $r['asked'], $r['left']], 'what phpxe-desktop said, pids only');
@@ -323,7 +435,7 @@ test('Stop: through phpxe-desktop stop (asked, then ended; --force), never xe-co
     {
         putenv('PHPXE_APP_ID');
     }
-    file_put_contents($file, "#!/bin/sh\necho 'Error: there'\"'\"'s no command \"stop\"'\nexit 1\n");
+    stub_without($file, 'stop');
     throws(fn() => Tool::Stop('com.example.notes'), 'Update phpxe-desktop');
     Tool::$path = null;
 });
@@ -338,7 +450,7 @@ test('PHP downloads: only the versions the workflow builds reach the command', f
     Tool::$path = null;
 });
 
-test('Updating: one installed for everyone (a folder you can\'t write) says to use sudo', function () use ($tmp) {
+linux_test('Updating: one installed for everyone (a folder you can\'t write) says to use sudo', function () use ($tmp) {
     if (posix_geteuid() === 0)
     {
         echo "  (skipped as root: every folder is writable)\n";
@@ -348,12 +460,14 @@ test('Updating: one installed for everyone (a folder you can\'t write) says to u
     throws(fn() => Tool::Update(), 'sudo');
 });
 
-$real = getenv('PHPXE_DESKTOP') ?: null;
-if ($real === null)
+// The real phpxe-desktop, on Linux (on Windows it keeps its settings and apps in the real profile, not the tests').
+$real = Places::IsWindows() ? null : (getenv('PHPXE_DESKTOP') ?: null);
+if ($real === null && !Places::IsWindows())
     foreach (explode(':', '/usr/local/bin:/usr/bin:' . getenv('HOME') . '/.local/bin') as $d)
         if (is_executable("$d/phpxe-desktop"))
             $real = "$d/phpxe-desktop";
-putenv('PATH=/usr/local/bin:/usr/bin:/bin');
+if (!Places::IsWindows())
+    putenv('PATH=/usr/local/bin:/usr/bin:/bin');
 
 if ($real !== null && str_contains((string)shell_exec(escapeshellarg($real) . ' help 2>&1'), 'settings'))
 {
@@ -376,7 +490,7 @@ if ($real !== null && str_contains((string)shell_exec(escapeshellarg($real) . ' 
     test('The page: state, POSTs need the header and a local host', function () use ($real, $tmp) {
         $port = 8190 + random_int(10, 400);
         $env = ['XECONTROL_TOOL' => $real, 'XECONTROL_CACHE' => "$tmp/cache2", 'PHPXE_SETTINGS' => "$tmp/settings.json", 'HOME' => "$tmp/home", 'PATH' => getenv('PATH')];
-        $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', dirname(__DIR__) . '/public'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+        $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', dirname(__DIR__) . '/public'], [1 => ['file', Places::Null(), 'w'], 2 => ['file', Places::Null(), 'w']], $pipes, null, $env);
         try
         {
             $ask = function (string $method, string $path, ?string $body = null, array $headers = []) use ($port) {
@@ -430,5 +544,5 @@ foreach ($it as $f)
     $f->isDir() && !$f->isLink() ? rmdir($f->getPathname()) : unlink($f->getPathname());
 rmdir($tmp);
 
-echo "\n$passed passed, $failed failed\n";
+echo "\n$passed passed, $failed failed" . ($skipped ? ", $skipped left out on Windows" : '') . "\n";
 exit($failed ? 1 : 0);

@@ -42,7 +42,9 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
 - The page builds DOM with `h()` (textContent), never innerHTML; CSP self only. POSTs need `X-Xe-Control: 1` + a local
   Host. Check new screens in dark and light.
 - Tests (must stay green): `composer test` (with `PHPXE_DESKTOP=<phpxe-desktop ≥0.5.3>` it also runs the real command
-  and the routes on php -S). Browser checks with Playwright against
+  and the routes on php -S, Linux only; on Windows too: USERPROFILE/APPDATA/LOCALAPPDATA/ProgramData/ProgramFiles point under the temp folder as HOME/XDG_* do, and the run stops before any test when `Places::ToolConfig()`/`AppsDir()` aren't under it (a test must never touch this computer's phpxe-desktop); a test that needs a POSIX shell or Linux's layout is declared with `linux_test()` and left out on Windows, counted in the summary. The stand-in programs are shell scripts made by `fake($file, $script,
+  $emulation)`: on Windows, or with `XECONTROL_TEST_EMULATE=1` on Linux, `Proc::$runner` answers their runs with the
+  PHP closure instead, so run the suite both ways after changing a stub). Browser checks with Playwright against
   `XECONTROL_TOOL=… XECONTROL_CACHE=… PHPXE_SETTINGS=… php -S 127.0.0.1:8190 -t public public/index.php`.
 - Releases as xe-market's: tag `v<version>` = phpxe-desktop.json's version; signed with PHPXE_SIGNING_KEY, packed.
 - **The phpxe-desktop PHP library comes from composer.lock**, not from the untracked vendor/ folder: a change that needs newer
