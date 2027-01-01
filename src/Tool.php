@@ -2,6 +2,8 @@
 
 namespace XeControl;
 
+use Phpxe\Desktop\Places;
+
 /**
  * The phpxe-desktop command on this computer, and everything xe-control asks of it. xe-control never edits
  * phpxe-desktop's files itself: settings, runtimes and updates all go through the command (`settings set`, `runtime
@@ -18,19 +20,23 @@ final class Tool
     /** Tests (and XECONTROL_TOOL) name the program. */
     public static ?string $path = null;
 
-    /** The phpxe-desktop command: yours (~/.local/bin), then everyone's (/usr/local/bin), then the PATH; or null. */
+    /**
+     * The phpxe-desktop command: the one installed for you (~/.local/bin; Windows: %LOCALAPPDATA%\phpxe-desktop\bin),
+     * then everyone's (/usr/local/bin; Program Files), then the PATH; or null.
+     */
     public static function Find(): ?string
     {
         if (self::$path !== null)
             return self::$path;
-        if (($env = getenv('XECONTROL_TOOL')) && is_executable($env))
+        if (($env = getenv('XECONTROL_TOOL')) && is_file($env) && (Places::IsWindows() || is_executable($env)))
             return $env;
-        $home = rtrim((string)getenv('HOME'), '/');
-        $dirs = array_merge($home !== '' ? ["$home/.local/bin"] : [], ['/usr/local/bin'], explode(':', (string)getenv('PATH')));
-        foreach ($dirs as $dir)
-            if ($dir !== '' && is_file("$dir/phpxe-desktop") && is_executable("$dir/phpxe-desktop"))
-                return "$dir/phpxe-desktop";
-        return null;
+        foreach ([Places::BinDir(), Places::BinDir(true)] as $dir)
+        {
+            $f = $dir . Places::Sep() . Places::Exe('phpxe-desktop');
+            if (is_file($f) && (Places::IsWindows() || is_executable($f)))
+                return $f;
+        }
+        return Places::Which('phpxe-desktop');
     }
 
     private static function Need(): string
@@ -380,8 +386,9 @@ final class Tool
     public static function Update(?string $version = null): array
     {
         $file = self::Need();
-        if (!str_starts_with($file, rtrim((string)getenv('HOME'), '/') . '/') && !is_writable(dirname($file)))
-            throw new \RuntimeException("phpxe-desktop is installed for everyone ($file): update it in a terminal with sudo phpxe-desktop update.");
+        if (!str_starts_with($file, Places::Home() . Places::Sep()) && !is_writable(dirname($file)))
+            throw new \RuntimeException("phpxe-desktop is installed for everyone ($file): update it " . (Places::IsWindows()
+                ? 'in a PowerShell window run as administrator with phpxe-desktop update.' : 'in a terminal with sudo phpxe-desktop update.'));
         $args = ['update'];
         if ($version !== null)
         {

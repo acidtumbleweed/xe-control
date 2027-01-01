@@ -31,7 +31,7 @@ final class Uninstall
         $console = ($app['kind'] ?? '') === 'console';
         $flags = $console ? ['--phpxe-uninstall', '--phpxe-purge'] : ['--uninstall', '--purge'];
         if (!empty($app['system']))
-            throw new \RuntimeException("It's installed for everyone: remove it as an administrator: sudo {$app['file']} {$flags[0]}" . ($purge ? " {$flags[1]}" : ''));
+            throw new \RuntimeException("It's installed for everyone: remove it as an administrator: " . (\Phpxe\Desktop\Places::IsWindows() ? '' : 'sudo ') . "{$app['file']} {$flags[0]}" . ($purge ? " {$flags[1]}" : ''));
         if (!$anyway && !empty($app['neededBy']))
             throw new \RuntimeException(implode(', ', $app['neededBy']) . (count($app['neededBy']) > 1 ? ' need ' : ' needs ') . "{$app['name']}: they'd stop working.");
         $file = (string)($app['file'] ?? '');

@@ -57,6 +57,9 @@ function size(bytes) {
   return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round((bytes || 0) / 1e3)} KB`;
 }
 
+/** What an administrator's command starts with: sudo, or nothing on Windows (run the window as administrator). */
+const sudo = () => state.data.windows ? '' : 'sudo ';
+
 // region overview
 
 function overview() {
@@ -66,8 +69,12 @@ function overview() {
   if (!t.installed) {
     box.replaceChildren(h('div', { class: 'card' },
       h('h2', {}, 'phpxe-desktop isn\'t installed'),
-      h('p', { class: 'muted' }, 'xe-control looks for the phpxe-desktop command in ~/.local/bin, /usr/local/bin and on the PATH. Its installer puts it there:'),
-      h('pre', { class: 'cmd' }, 'curl -fsSL https://raw.githubusercontent.com/acidtumbleweed/phpxe-desktop/main/install.sh | bash')));
+      h('p', { class: 'muted' }, d.windows
+        ? 'xe-control looks for the phpxe-desktop command in %LOCALAPPDATA%\\phpxe-desktop\\bin, Program Files and on the PATH. Its installer puts it there (PowerShell):'
+        : 'xe-control looks for the phpxe-desktop command in ~/.local/bin, /usr/local/bin and on the PATH. Its installer puts it there:'),
+      h('pre', { class: 'cmd' }, d.windows
+        ? 'irm https://raw.githubusercontent.com/acidtumbleweed/phpxe-desktop/main/install.ps1 | iex'
+        : 'curl -fsSL https://raw.githubusercontent.com/acidtumbleweed/phpxe-desktop/main/install.sh | bash')));
     return;
   }
   const latest = d.latest;
@@ -405,8 +412,8 @@ function uninstallPart(a, card) {
       a.running ? h('p', { class: 'warn small' }, `${a.name} is running: stop it first.`, ' ', stopButton(a)) : null,
       h('label', { class: 'choice' }, keep, h('span', {}, 'Keep what it saved', h('span', { class: 'muted small' }, s ? ` (${size(kept)}): installing it again picks up where you left off` : ': installing it again picks up where you left off'))),
       h('label', { class: 'choice' }, purge, h('span', {}, 'Delete what it saved too', h('span', { class: 'muted small' }, ': its settings and files, for good'))),
-      a.system ? h('div', { class: 'fix' }, h('p', { class: 'small' }, 'It\'s installed for everyone, so it needs an administrator:'), h('pre', { class: 'cmd' }, `sudo ${a.file} ${flags[0]}`)) : null,
-      h('div', { class: 'confirm-buttons' }, a.system ? null : go, a.system ? h('button', { type: 'button', onclick: () => copy(`sudo ${a.file} ${flags[0]}${purge.checked ? ` ${flags[1]}` : ''}`) }, 'Copy') : null, cancel));
+      a.system ? h('div', { class: 'fix' }, h('p', { class: 'small' }, state.data.windows ? 'It\'s installed for everyone, so it needs a PowerShell window run as administrator:' : 'It\'s installed for everyone, so it needs an administrator:'), h('pre', { class: 'cmd' }, `${sudo()}${a.file} ${flags[0]}`)) : null,
+      h('div', { class: 'confirm-buttons' }, a.system ? null : go, a.system ? h('button', { type: 'button', onclick: () => copy(`${sudo()}${a.file} ${flags[0]}${purge.checked ? ` ${flags[1]}` : ''}`) }, 'Copy') : null, cancel));
     cancel.onclick = () => box.remove();
     go.onclick = async () => {
       go.disabled = cancel.disabled = true;

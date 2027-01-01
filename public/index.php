@@ -27,6 +27,7 @@
 use Acidtumbleweed\Phpxe\Assembly\AssemblyLoader;
 use Acidtumbleweed\Phpxe\Assembly\Pipeline\Import\PhpImporter;
 use Phpxe\Desktop\Desktop;
+use Phpxe\Desktop\Places;
 use XeControl\Proc;
 use XeControl\Releases;
 use XeControl\Storage;
@@ -76,13 +77,18 @@ function own_version(): string
     return is_array($m) ? (string)($m['version'] ?? '') : '';
 }
 
-/** xe-market's command, if it's installed (yours, then everyone's). */
+/** xe-market's program, if it's installed (its installed.json, yours before everyone's; else its command). */
 function market_file(): ?string
 {
-    $home = rtrim((string)getenv('HOME'), '/');
-    foreach ([$home !== '' ? "$home/.local/bin/xe-market" : null, '/usr/local/bin/xe-market'] as $f)
-        if ($f !== null && is_file($f) && is_executable($f))
+    $i = Places::Installed('com.acidtumbleweed.xemarket');
+    if ($i !== null && is_file($i['file']))
+        return $i['file'];
+    foreach ([Places::BinDir(), Places::BinDir(true)] as $dir)
+    {
+        $f = $dir . Places::Sep() . Places::Exe('xe-market');
+        if (is_file($f) && (Places::IsWindows() || is_executable($f)))
             return $f;
+    }
     return null;
 }
 
@@ -162,7 +168,8 @@ if ($path === '/api/state')
     $update = !empty($info['version']) && !empty($latest['version']) && Releases::Compare($latest['version'], $info['version']) > 0;
     $apps = Tool::Apps($info, !empty($latest['version']) ? ltrim((string)$latest['version'], 'v') : null);
     json_out(['tool' => $info, 'latest' => $latest, 'update' => $update, 'control' => own_version(), 'market' => market_file() !== null,
-        'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE, 'self' => Desktop::Id() ?: null]);
+        'apps' => $apps, 'commands' => Tool::Commands($info, $apps), 'fetchable' => Tool::FETCHABLE, 'self' => Desktop::Id() ?: null,
+        'windows' => Places::IsWindows()]);
 }
 
 if ($path === '/api/storage')

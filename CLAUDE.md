@@ -9,8 +9,13 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   runtime names, versions) AND by the command. Keep `CHOICES`/`ENV_PREFIXES` in step with launcher/src/settings.rs;
   a new option = settings.rs first, then `Tool`, control.js `OPTIONS`, the README table.
 - `Tool::Info` = `info --json` (its keys are phpxe-desktop's contract; stdout carries stderr, so the JSON is cut out);
-  an older phpxe-desktop = `old` + version only. The command is found in ~/.local/bin, /usr/local/bin, PATH (env
-  `XECONTROL_TOOL`, `Tool::$path` in tests). Updating one installed for everyone is refused with the sudo command.
+  an older phpxe-desktop = `old` + version only. The command is found in the install places, then the PATH
+  (`Phpxe\Desktop\Places::BinDir`/`Which`: ~/.local/bin and /usr/local/bin, or `%LOCALAPPDATA%\phpxe-desktop\bin` and
+  Program Files on Windows; env `XECONTROL_TOOL`, `Tool::$path` in tests). Updating one installed for everyone is
+  refused with the sudo command (Windows: a PowerShell window run as administrator). **Both systems**: every folder
+  comes from `Places` (`Storage`'s roots, xe-market's file through `Places::Installed`), the empty file is
+  `Places::Null()`, starting xe-market goes through `Desktop::Start` (the launcher: on Windows a program PHP starts
+  itself dies with the app), and the page reads `windows` from /api/state for its wording (`sudo()`).
 - **Apps** = `Tool::Apps($info, $newest)` over `info --json` `apps` (null = an older command): per need a `fix`
   (update | market | null), for a system app whose PHP doesn't fit `Packages::For` (distro family from os-release;
   only `[a-z0-9_]` extension names reach the command text, which is only shown/copied, never run). `Range` = a copy of

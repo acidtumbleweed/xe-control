@@ -9,8 +9,8 @@ installer puts both on your computer. xe-market updates them but never removes t
 
 - **Overview**: the phpxe-desktop command here (version, where it is) against its newest release on GitHub, with
   **Update** (the release is downloaded and checked against its `.sha256` by `phpxe-desktop update`); one installed for
-  everyone (/usr/local/bin) says to update it with sudo in a terminal. Cards for app windows, PHP and xe-control itself
-  (updated in xe-market: **Open xe-market**).
+  everyone (/usr/local/bin; Program Files on Windows) says to update it with sudo in a terminal (as administrator on
+  Windows). Cards for app windows, PHP and xe-control itself (updated in xe-market: **Open xe-market**).
 - **App windows**: the settings every app reads when its window opens (phpxe-desktop's `settings.json`):
 
   | Setting | Auto | Off sets |
