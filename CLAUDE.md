@@ -45,3 +45,6 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
   and the routes on php -S). Browser checks with Playwright against
   `XECONTROL_TOOL=… XECONTROL_CACHE=… PHPXE_SETTINGS=… php -S 127.0.0.1:8190 -t public public/index.php`.
 - Releases as xe-market's: tag `v<version>` = phpxe-desktop.json's version; signed with PHPXE_SIGNING_KEY, packed.
+- **The phpxe-desktop PHP library comes from composer.lock**, not from the untracked vendor/ folder: a change that needs newer
+  `php/src` code (`Places`, `Desktop::Start`…) needs `composer update acidtumbleweed/phpxe-desktop` and the lock committed
+  before the release, else the built app throws "Class … not found" while the checkout works.
