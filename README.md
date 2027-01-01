@@ -59,6 +59,21 @@ xe-control never edits phpxe-desktop's files itself: everything goes through the
 app is uninstalled by its own file. An
 older phpxe-desktop without `info` shows its version and offers the update.
 
+## On Windows
+
+xe-control comes with phpxe-desktop's installer and is in the Start Menu. What differs:
+
+- **Overview** updates the `phpxe-desktop` command in `%LOCALAPPDATA%\phpxe-desktop\bin`; one installed for everyone
+  (Program Files) is updated from an administrator's PowerShell with the installer.
+- **App windows**: the settings are for Linux's WebKitGTK (DMA-BUF, compositing, video decoding, backend). Windows
+  draws with WebView2 and ignores them; environment variables for apps still apply.
+- **PHP** lists the PHPs registered in `%APPDATA%\phpxe-desktop\runtimes.json` and the ones apps carry
+  (`%LOCALAPPDATA%\phpxe-desktop\runtimes`); downloads come from phpxe-desktop's runtimes index (`x86_64-windows`).
+- **Apps**: Stop ends an app's processes (`phpxe-desktop stop`), uninstall takes back its Start Menu entry, command
+  and registered file types.
+- A PHP that vanished or a download that's refused is usually security software, not xe-control:
+  [phpxe-desktop's Windows guide](https://github.com/acidtumbleweed/phpxe-desktop/blob/main/docs/WINDOWS.md#security-software) has the signs and the fixes.
+
 ## Develop
 
 ```bash
