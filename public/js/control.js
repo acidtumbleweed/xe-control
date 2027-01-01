@@ -184,7 +184,9 @@ function phpRow(p) {
     fix.push(h('div', { class: 'fix' }, h('pre', { class: 'cmd' }, pk.command), copyBtn));
     if (pk.ini?.length) fix.push(h('p', { class: 'muted small' }, `Then switch on ${pk.ini.map((e) => `extension=${e}`).join(', ')} in /etc/php/php.ini.`));
   } else {
-    fix.push(h('p', { class: 'muted small' }, 'Install it with your system\'s package manager.'));
+    fix.push(h('p', { class: 'muted small' }, state.data.windows
+      ? 'Install PHP for Windows from windows.php.net (the Thread Safe zip; switch the extensions on in its php.ini) and put its folder on the PATH.'
+      : 'Install it with your system\'s package manager.'));
   }
   const look = h('button', { type: 'button' }, 'Look for PHPs');
   look.onclick = () => act(look, () => api('/api/runtime/detect', {}), (r) => r.out.split('\n').pop() || 'Done.');
