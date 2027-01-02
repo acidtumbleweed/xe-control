@@ -185,6 +185,23 @@ function stub_without(string $file, string $command): string
         fn(array $args) => ['code' => 1, 'out' => "Error: there's no command \"$command\"\n"]);
 }
 
+test('a long answer that is read as data is kept whole (info --json with many apps was cut and read as an old phpxe-desktop)', function () {
+    $runner = Proc::$runner;
+    Proc::$runner = null;
+    try
+    {
+        $code = 'echo json_encode(["version" => "9.9.9", "apps" => array_fill(0, 400, str_repeat("x", 100))], JSON_PRETTY_PRINT);';
+        $cut = Proc::Run([PHP_BINARY, '-r', $code], 30);
+        ok(strlen($cut['out']) <= Proc::KEEP && json_decode($cut['out'], true) === null, 'the default keeps only the end');
+        $whole = Proc::Run([PHP_BINARY, '-r', $code], 30, Proc::KEEP_DATA);
+        same('9.9.9', json_decode($whole['out'], true)['version'] ?? null);
+    }
+    finally
+    {
+        Proc::$runner = $runner;
+    }
+});
+
 test('Releases: GitHub\'s answer is read (tag, date, notes, only its own page); versions compare', function () use ($tmp) {
     $r = Releases::Read(['tag_name' => 'v0.5.2', 'published_at' => '2026-12-07T10:00:00Z', 'body' => " Fixes \n", 'html_url' => 'https://evil.example/x']);
     same('0.5.2', $r['version']);

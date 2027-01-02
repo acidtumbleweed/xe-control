@@ -50,3 +50,4 @@ components/ → build/ by `composer build`), plain JS in public/js/control.js. N
 - **The phpxe-desktop PHP library comes from composer.lock**, not from the untracked vendor/ folder: a change that needs newer
   `php/src` code (`Places`, `Desktop::Start`…) needs `composer update acidtumbleweed/phpxe-desktop` and the lock committed
   before the release, else the built app throws "Class … not found" while the checkout works.
+- **Output read as data is kept whole**: `Proc::Run` keeps the last `Proc::KEEP` bytes (a message); an answer that is parsed (`info --json`, `cache --json`) passes `Proc::KEEP_DATA`. Cut short, `info` read as "older than xe-control" once a dozen apps were installed.

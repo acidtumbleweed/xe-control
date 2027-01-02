@@ -68,7 +68,8 @@ final class Tool
         $file = self::Find();
         if ($file === null)
             return ['installed' => false];
-        $r = Proc::Run([$file, 'info', '--json'], 60);
+        // All of it: with a dozen apps installed the answer passes Proc::KEEP, and cut short it read as an old phpxe-desktop.
+        $r = Proc::Run([$file, 'info', '--json'], 60, Proc::KEEP_DATA);
         // Its output includes stderr: the JSON is from the first line that opens it to the last that closes it.
         $json = preg_match('~^\{.*^\}~ms', $r['out'], $m) ? $m[0] : $r['out'];
         $data = $r['code'] === 0 ? json_decode($json, true) : null;
@@ -304,7 +305,7 @@ final class Tool
 
     private static function CacheRun(array $args): array
     {
-        $r = Proc::Run([self::Need(), 'cache', ...$args], 300);
+        $r = Proc::Run([self::Need(), 'cache', ...$args], 300, Proc::KEEP_DATA);
         $data = preg_match('~^\{.*\}\s*$~m', $r['out'], $m) ? json_decode($m[0], true) : null;
         if ($r['code'] !== 0 || !is_array($data))
         {

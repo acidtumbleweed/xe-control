@@ -41,8 +41,16 @@ final class Proc
         return $env;
     }
 
-    /** Runs $argv to the end (at most $timeout seconds). ['code', 'out'] (stdout and stderr together). */
-    public static function Run(array $argv, int $timeout = 300): array
+    /** How much of a program's output is kept by default: its end, enough for a message. */
+    public const KEEP = 20000;
+    /** For answers that are read as data (`info --json`): all of it, within reason. */
+    public const KEEP_DATA = 16 << 20;
+
+    /**
+     * Runs $argv to the end (at most $timeout seconds). ['code', 'out'] (stdout and stderr together; the last $keep
+     * bytes: an answer that is parsed needs KEEP_DATA, or a long one loses its start and reads as nothing).
+     */
+    public static function Run(array $argv, int $timeout = 300, int $keep = self::KEEP): array
     {
         if (self::$runner)
             return (self::$runner)($argv);
@@ -83,7 +91,7 @@ final class Proc
         $code = proc_close($p);
         if ($code === -1 && !$status['running'])
             $code = $status['exitcode'];
-        return ['code' => $code, 'out' => trim(substr($out, -20000))];
+        return ['code' => $code, 'out' => trim(substr($out, -$keep))];
     }
 
     /**
